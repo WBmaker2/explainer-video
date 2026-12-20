@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.env.local
+.DS_Store
+out/
+tmp/
+apps/server/tmp/
+apps/server/out/
+vendor/explainer-video/
