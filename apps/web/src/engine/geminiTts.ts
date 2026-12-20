@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import type { ExplainerStoryboard } from "./sceneSchema";
+import { buildCaptionChunksForBeat } from "./sceneCompiler";
 
 export type TtsProvider = "gemini" | "browser" | "none";
 
@@ -13,12 +14,12 @@ export interface BeatAudioClip {
 }
 
 export const GEMINI_TTS_VOICES = [
-  { id: "Kore", label: "Kore · 또렷한 여성 (한국어 추천)", lang: "ko" },
-  { id: "Aoede", label: "Aoede · 부드러운 여성 (교육·다큐)", lang: "ko" },
-  { id: "Puck", label: "Puck · 경쾌한 남성 (테크·쇼츠)", lang: "ko" },
-  { id: "Charon", label: "Charon · 묵직한 남성 (다큐·금융)", lang: "ko" },
+  { id: "Kore", label: "Kore · 또렷한 여성 (한국어 수업 추천)", lang: "ko" },
+  { id: "Aoede", label: "Aoede · 부드러운 여성 (개념 해설·초중등)", lang: "ko" },
+  { id: "Puck", label: "Puck · 경쾌한 남성 (과학·코딩·퀴즈)", lang: "ko" },
+  { id: "Charon", label: "Charon · 묵직한 남성 (역사·고등·다큐)", lang: "ko" },
   { id: "Fenrir", label: "Fenrir · 힘 있는 남성 (임팩트)", lang: "en" },
-  { id: "Leda", label: "Leda · 차분한 여성 (에세이)", lang: "en" },
+  { id: "Leda", label: "Leda · 차분한 여성 (에세이·일본어/영어)", lang: "en" },
 ] as const;
 
 function base64ToArrayBuffer(base64: string): ArrayBuffer {
@@ -34,7 +35,8 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
  * Decodes an audio buffer using Web Audio API to obtain exact duration in seconds.
  */
 export async function measureAudioDuration(arrayBuffer: ArrayBuffer): Promise<number> {
-  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const AudioCtx =
+    window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const ctx = new AudioCtx();
   try {
     const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
@@ -42,6 +44,12 @@ export async function measureAudioDuration(arrayBuffer: ArrayBuffer): Promise<nu
   } finally {
     await ctx.close();
   }
+}
+
+function resolveTtsLangCode(lang: "ko" | "en" | "ja"): string {
+  if (lang === "en") return "en-US";
+  if (lang === "ja") return "ja-JP";
+  return "ko-KR";
 }
 
 /**
@@ -52,15 +60,17 @@ export async function synthesizeBeatNarrationGemini(params: {
   apiKey: string;
   beatId: string;
   text: string;
-  lang: "ko" | "en";
+  lang: "ko" | "en" | "ja";
   voice?: string;
 }): Promise<BeatAudioClip> {
   const ai = new GoogleGenAI({ apiKey: params.apiKey.trim() });
   const voice = params.voice || (params.lang === "ko" ? "Kore" : "Aoede");
   const stylePrompt =
     params.lang === "ko"
-      ? "자연스럽고 명료한 한국어 다큐멘터리·유튜브 지식 해설 나레이터 톤으로 또렷하게 읽어주세요."
-      : "Clear, engaging, crisp YouTube documentary explainer narration.";
+      ? "학생들이 개념을 쉽게 이해할 수 있도록 명료하고 따뜻한 한국어 교육 해설 나레이터 톤으로 또렷하게 읽어주세요."
+      : params.lang === "ja"
+        ? "学生にも分かりやすく明瞭で丁寧な教育解説ナレーターのトーンで読んでください。"
+        : "Clear, engaging, crisp educational explainer narration suitable for classroom learning.";
 
   const interaction = await ai.interactions.create({
     model: "gemini-3.8-flash-lite-tts",
@@ -82,7 +92,7 @@ export async function synthesizeBeatNarrationGemini(params: {
         {
           speaker: "Narrator",
           voice,
-          language: params.lang === "ko" ? "ko-KR" : "en-US",
+          language: resolveTtsLangCode(params.lang),
         },
       ],
     },
@@ -115,29 +125,67 @@ export async function synthesizeBeatNarrationGemini(params: {
 }
 
 /**
- * Generates Gemini TTS narration clips for all beats with progress callback.
+ * Generates Gemini TTS narration clips for all beats using bounded concurrency (3 workers),
+ * automatic single retry per beat, and AbortSignal cancellation.
  */
 export async function synthesizeStoryboardAudioGemini(params: {
   apiKey: string;
   storyboard: ExplainerStoryboard;
   voice?: string;
+  concurrency?: number;
+  signal?: AbortSignal;
   onProgress?: (completed: number, total: number, beatTitle: string) => void;
 }): Promise<Record<string, BeatAudioClip>> {
+  const beats = params.storyboard.beats;
+  const total = beats.length;
+  const concurrency = Math.max(1, Math.min(4, params.concurrency ?? 3));
   const clips: Record<string, BeatAudioClip> = {};
-  const total = params.storyboard.beats.length;
+  let nextIdx = 0;
+  let completed = 0;
 
-  for (let i = 0; i < total; i++) {
-    const beat = params.storyboard.beats[i];
-    params.onProgress?.(i, total, beat.chapterTitle);
-    const clip = await synthesizeBeatNarrationGemini({
-      apiKey: params.apiKey,
-      beatId: beat.id,
-      text: beat.narration,
-      lang: params.storyboard.lang,
-      voice: params.voice,
-    });
-    clips[beat.id] = clip;
-  }
+  params.onProgress?.(0, total, beats[0]?.chapterTitle || "준비 중");
+
+  const runWorker = async () => {
+    while (nextIdx < total) {
+      if (params.signal?.aborted) {
+        throw new Error("사용자에 의해 음성 생성이 중단되었습니다.");
+      }
+      const idx = nextIdx++;
+      const beat = beats[idx];
+      let lastErr: unknown = null;
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (params.signal?.aborted) {
+          throw new Error("사용자에 의해 음성 생성이 중단되었습니다.");
+        }
+        try {
+          const clip = await synthesizeBeatNarrationGemini({
+            apiKey: params.apiKey,
+            beatId: beat.id,
+            text: beat.narration,
+            lang: params.storyboard.lang,
+            voice: params.voice,
+          });
+          clips[beat.id] = clip;
+          completed++;
+          params.onProgress?.(completed, total, beat.chapterTitle);
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 400));
+          }
+        }
+      }
+
+      if (lastErr) {
+        throw lastErr;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, total) }, () => runWorker()));
   params.onProgress?.(total, total, "완료");
   return clips;
 }
@@ -145,14 +193,15 @@ export async function synthesizeStoryboardAudioGemini(params: {
 /**
  * Free fallback TTS using the browser's built-in Web Speech API during live preview.
  */
-export function speakBeatWithWebSpeech(text: string, lang: "ko" | "en", rate = 1.05): void {
+export function speakBeatWithWebSpeech(text: string, lang: "ko" | "en" | "ja", rate = 1.03): void {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
   window.speechSynthesis.cancel();
   const utter = new SpeechSynthesisUtterance(text);
-  utter.lang = lang === "ko" ? "ko-KR" : "en-US";
+  utter.lang = resolveTtsLangCode(lang);
   utter.rate = rate;
   const voices = window.speechSynthesis.getVoices();
-  const preferred = voices.find((v) => v.lang.toLowerCase().startsWith(lang === "ko" ? "ko" : "en"));
+  const prefix = lang === "en" ? "en" : lang === "ja" ? "ja" : "ko";
+  const preferred = voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
   if (preferred) utter.voice = preferred;
   window.speechSynthesis.speak(utter);
 }
@@ -173,37 +222,27 @@ function formatSrtTimestamp(sec: number): string {
 }
 
 /**
- * Generates standard SubRip (.srt) subtitle text from the storyboard beats.
+ * Generates standard SubRip (.srt) subtitle text from the storyboard beats,
+ * aligned with the compiler's zero-truncation caption chunks.
  */
 export function generateSrtFromStoryboard(storyboard: ExplainerStoryboard): string {
   const lines: string[] = [];
   let idx = 1;
 
   for (const beat of storyboard.beats) {
-    const start = beat.startSec + 0.15;
-    const end = Math.max(start + 0.6, beat.endSec - 0.15);
-    const sentences = beat.narration
-      .split(/(?<=[.!?。！？])\s+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    if (sentences.length <= 1) {
+    const chunks = buildCaptionChunksForBeat(
+      beat.id,
+      beat.narration,
+      beat.startSec,
+      beat.endSec,
+      storyboard.lang,
+      storyboard.aspect
+    );
+    for (const chunk of chunks) {
       lines.push(String(idx++));
-      lines.push(`${formatSrtTimestamp(start)} --> ${formatSrtTimestamp(end)}`);
-      lines.push(beat.narration.trim());
+      lines.push(`${formatSrtTimestamp(chunk.start)} --> ${formatSrtTimestamp(chunk.end)}`);
+      lines.push(chunk.text);
       lines.push("");
-    } else {
-      const totalChars = sentences.reduce((acc, s) => acc + s.length, 0) || 1;
-      let cursor = start;
-      const span = end - start;
-      for (const sentence of sentences) {
-        const segDur = span * (sentence.length / totalChars);
-        lines.push(String(idx++));
-        lines.push(`${formatSrtTimestamp(cursor)} --> ${formatSrtTimestamp(cursor + segDur - 0.04)}`);
-        lines.push(sentence);
-        lines.push("");
-        cursor += segDur;
-      }
     }
   }
 

@@ -1,5 +1,15 @@
 import type { StyleEntry } from "../types/styles";
 
+export type VisualSkin =
+  | "editorial-paper"
+  | "sketch-whiteboard"
+  | "liquid-glass"
+  | "noir-dossier"
+  | "cyber-terminal"
+  | "cosmos-3d";
+
+export type TransitionMode = "paper" | "flash" | "shutter" | "glitch" | "iris";
+
 export interface ResolvedTheme {
   isLight: boolean;
   bg: string;
@@ -12,7 +22,19 @@ export interface ResolvedTheme {
   accentSecondary: string;
   highlight: string;
   backdropKind: "paper" | "cosmos" | "tech" | "cinema";
+  skin: VisualSkin;
+  transitionMode: TransitionMode;
+  skinLabelKo: string;
 }
+
+export const SKIN_LABELS_KO: Record<VisualSkin, string> = {
+  "editorial-paper": "에디토리얼 페이퍼·하프톤",
+  "sketch-whiteboard": "화이트보드·손그림 스케치",
+  "liquid-glass": "리퀴드 글래스·키노트",
+  "noir-dossier": "다큐 누아르·도시에",
+  "cyber-terminal": "테크 그리드·터미널",
+  "cosmos-3d": "코스모스·시네마틱 3D",
+};
 
 function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace("#", "").trim();
@@ -64,9 +86,9 @@ function mixHex(a: string, b: string, t: number): string {
 
 /**
  * Resolves any of the 132 doorlessai/explainer-video style palettes into
- * a WCAG-legible, high-contrast theme for deterministic Canvas rendering.
+ * a WCAG-legible, high-contrast theme + tactile VisualSkin for deterministic Canvas rendering.
  */
-export function resolveStyleTheme(style: StyleEntry): ResolvedTheme {
+export function resolveStyleTheme(style: StyleEntry, accentOverride?: string): ResolvedTheme {
   const raw = (style.palette || []).filter((c) => /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c));
   const palette = raw.length >= 3 ? raw : ["#0B0F17", "#162033", "#38BDF8", "#F8FAFC", "#F59E0B"];
 
@@ -76,12 +98,12 @@ export function resolveStyleTheme(style: StyleEntry): ResolvedTheme {
 
   const idLower = style.id.toLowerCase();
   const explicitlyDark =
-    /cosmos|space|noir|dark|cyber|llm|blackhole|cinema|kurzgesagt|3d|radar|terminal|cli|glitch|neon|astrum|nasa/.test(
+    /cosmos|space|noir|dark|cyber|llm|blackhole|cinema|kurzgesagt|3d|radar|terminal|cli|glitch|neon|astrum|nasa|manim|algorithm|liquid-glass|spatial/.test(
       idLower
     );
   const prefersLight =
     !explicitlyDark &&
-    (/vox|paper|parchment|whiteboard|doodle|receipt|book|quote|cutout|sketch|editorial|oversimplified|macbook|bento|minimal-ink/.test(
+    (/vox|paper|parchment|whiteboard|doodle|receipt|book|quote|cutout|sketch|editorial|oversimplified|macbook|bento|minimal-ink|stick|cgpgrey|schooloflife|teded/.test(
       idLower
     ) || relLuminance(palette[0]) > 0.78);
 
@@ -100,10 +122,15 @@ export function resolveStyleTheme(style: StyleEntry): ResolvedTheme {
   const ink = isLight ? "#14161A" : "#F8FAFC";
   const inkMuted = isLight ? "#4B5563" : "#A6B4CC";
 
-  const vivid = [...palette]
-    .sort((a, b) => saturation(b) * 0.7 + contrastRatio(b, bg) * 0.1 - (saturation(a) * 0.7 + contrastRatio(a, bg) * 0.1));
+  const vivid = [...palette].sort(
+    (a, b) => saturation(b) * 0.7 + contrastRatio(b, bg) * 0.1 - (saturation(a) * 0.7 + contrastRatio(a, bg) * 0.1)
+  );
 
-  let accent = vivid.find((c) => contrastRatio(c, bg) >= 2.7 && saturation(c) >= 0.28) || (isLight ? "#E11D48" : "#38BDF8");
+  let accent =
+    accentOverride && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(accentOverride)
+      ? accentOverride
+      : vivid.find((c) => contrastRatio(c, bg) >= 2.7 && saturation(c) >= 0.28) || (isLight ? "#E11D48" : "#38BDF8");
+
   if (contrastRatio(accent, bg) < 2.6) {
     accent = isLight ? mixHex(accent, "#111827", 0.35) : mixHex(accent, "#FFFFFF", 0.3);
   }
@@ -122,23 +149,68 @@ export function resolveStyleTheme(style: StyleEntry): ResolvedTheme {
   let backdropKind: ResolvedTheme["backdropKind"] = "cosmos";
   if (isLight) {
     backdropKind = "paper";
-  } else if (/ai|tech|cli|code|cyber|system|saas|command|matrix|llm|algorithm/.test(idLower) || style.station === "03-ai-tech") {
+  } else if (
+    /ai|tech|cli|code|cyber|system|saas|command|matrix|llm|algorithm/.test(idLower) ||
+    style.station === "03-ai-tech"
+  ) {
     backdropKind = "tech";
-  } else if (/noir|docu|crime|empire|history|finance|billion|wealth/.test(idLower) || style.station === "04-documentary") {
+  } else if (
+    /noir|docu|crime|empire|history|finance|billion|wealth|corkboard/.test(idLower) ||
+    style.station === "04-documentary"
+  ) {
     backdropKind = "cinema";
+  }
+
+  // Resolve one of 6 distinct tactile visual skins
+  let skin: VisualSkin = "cosmos-3d";
+  let transitionMode: TransitionMode = "flash";
+
+  if (/whiteboard|doodle|sketch|stick|cgpgrey|minimal-ink|oversimplified|load-sketch/.test(idLower)) {
+    skin = "sketch-whiteboard";
+    transitionMode = "paper";
+  } else if (/vox|halftone|paper|parchment|cutout|teded|collage|receipt|editorial|swiss/.test(idLower)) {
+    skin = "editorial-paper";
+    transitionMode = "paper";
+  } else if (/liquid-glass|bento|keynote|saas|iphone|macbook|spatial|product-hunt|pricing|wrapped/.test(idLower)) {
+    skin = "liquid-glass";
+    transitionMode = "shutter";
+  } else if (/cli|terminal|code|cyber|glitch|system|algorithm|manim|api-cost|agent-swarm|tool-stack/.test(idLower)) {
+    skin = "cyber-terminal";
+    transitionMode = "glitch";
+  } else if (/noir|docu|crime|corkboard|dossier|fern|lemmino|empire|history|battle|war|heist|billion|wealth/.test(idLower)) {
+    skin = "noir-dossier";
+    transitionMode = "iris";
+  } else if (isLight) {
+    skin = "editorial-paper";
+    transitionMode = "paper";
+  } else if (style.station === "01-product-launch") {
+    skin = "liquid-glass";
+    transitionMode = "shutter";
+  } else if (style.station === "03-ai-tech") {
+    skin = "cyber-terminal";
+    transitionMode = "glitch";
+  } else if (style.station === "04-documentary") {
+    skin = "noir-dossier";
+    transitionMode = "iris";
+  } else {
+    skin = "cosmos-3d";
+    transitionMode = "flash";
   }
 
   return {
     isLight,
     bg,
     bgAlt,
-    surface: isLight ? "rgba(255,255,255,0.82)" : "rgba(255,255,255,0.06)",
-    surfaceBorder: isLight ? "rgba(15,23,42,0.14)" : "rgba(255,255,255,0.14)",
+    surface: isLight ? "rgba(255,255,255,0.86)" : "rgba(255,255,255,0.06)",
+    surfaceBorder: isLight ? "rgba(15,23,42,0.16)" : "rgba(255,255,255,0.14)",
     ink,
     inkMuted,
     accent,
     accentSecondary,
     highlight,
     backdropKind,
+    skin,
+    transitionMode,
+    skinLabelKo: SKIN_LABELS_KO[skin],
   };
 }

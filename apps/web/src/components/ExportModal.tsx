@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Download,
   Film,
@@ -10,12 +10,20 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
+  Package,
+  Image as ImageIcon,
+  Copy,
+  StopCircle,
 } from "lucide-react";
 import type { ExplainerStoryboard } from "../engine/sceneSchema";
 import type { BeatAudioClip } from "../engine/geminiTts";
 import { generateSrtFromStoryboard } from "../engine/geminiTts";
 import { audioBufferToWavBlob, renderMixedAudioTrack } from "../engine/webAudioSynth";
 import {
+  buildLessonGuideMarkdown,
+  buildYoutubeChaptersText,
+  captureStagePosterPng,
+  exportLessonPackZip,
   exportVideoInBrowser,
   triggerFileDownload,
   type BrowserExportProgress,
@@ -56,12 +64,18 @@ export function ExportModal({
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<BrowserExportProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
   const [fps, setFps] = useState<30 | 60>(30);
   const [includeAudio, setIncludeAudio] = useState(true);
+  const abortRef = useRef<AbortController | null>(null);
 
   if (!open) return null;
 
   const baseName = slugifyFilename(storyboard.title);
+
+  const handleCancel = () => {
+    abortRef.current?.abort();
+  };
 
   const handleBrowserExport = async () => {
     const iframe = getIframe();
@@ -69,6 +83,8 @@ export function ExportModal({
       setError("프리뷰 스테이지가 준비되지 않았습니다.");
       return;
     }
+    const controller = new AbortController();
+    abortRef.current = controller;
     setBusy(true);
     setError(null);
     try {
@@ -78,12 +94,45 @@ export function ExportModal({
         voiceClips,
         fps,
         includeAudio,
+        signal: controller.signal,
         onProgress: setProgress,
       });
       triggerFileDownload(blob, `${baseName}-${storyboard.aspect.replace(":", "x")}.${ext}`);
     } catch (err) {
       setError(`브라우저 내보내기 실패: ${(err as Error).message}`);
     } finally {
+      abortRef.current = null;
+      setBusy(false);
+    }
+  };
+
+  const handleLessonPackZip = async () => {
+    const iframe = getIframe();
+    if (!iframe) {
+      setError("프리뷰 스테이지가 준비되지 않았습니다.");
+      return;
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setBusy(true);
+    setError(null);
+    try {
+      const zipBlob = await exportLessonPackZip({
+        iframe,
+        storyboard,
+        compiledHtml,
+        voiceClips,
+        baseName,
+        fps,
+        includeAudio,
+        signal: controller.signal,
+        onProgress: setProgress,
+      });
+      triggerFileDownload(zipBlob, `${baseName}-lesson-pack.zip`);
+    } catch (err) {
+      setError(`수업 패키지 생성 실패: ${(err as Error).message}`);
+    } finally {
+      abortRef.current = null;
       setBusy(false);
     }
   };
@@ -95,7 +144,7 @@ export function ExportModal({
     try {
       let audioWavBase64: string | undefined;
       if (includeAudio) {
-        setProgress({ phase: "audio", percent: 25, message: "나레이션·효과음·BGM 오디오 마스터링 준비 중..." });
+        setProgress({ phase: "audio", percent: 25, message: "나레이션·사이드체인 덕킹 BGM 오디오 마스터링 준비 중..." });
         const mixed = await renderMixedAudioTrack({ storyboard, voiceClips, sampleRate: 48000 });
         const wavBlob = audioBufferToWavBlob(mixed);
         const arrBuf = await wavBlob.arrayBuffer();
@@ -139,6 +188,33 @@ export function ExportModal({
     }
   };
 
+  const handleDownloadPoster = async () => {
+    const iframe = getIframe();
+    if (!iframe) return;
+    try {
+      const png = await captureStagePosterPng(iframe, Math.min(2.0, storyboard.totalDurationSec * 0.12));
+      triggerFileDownload(png, `${baseName}-thumbnail.png`);
+    } catch (err) {
+      setError(`썸네일 저장 실패: ${(err as Error).message}`);
+    }
+  };
+
+  const handleDownloadLessonGuide = () => {
+    const md = buildLessonGuideMarkdown(storyboard);
+    triggerFileDownload(new Blob([md], { type: "text/markdown;charset=utf-8" }), `${baseName}-lesson-guide.md`);
+  };
+
+  const handleCopyChapters = async () => {
+    const text = buildYoutubeChaptersText(storyboard);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsg("챕터 타임스탬프·학습목표가 클립보드에 복사되었습니다!");
+      setTimeout(() => setCopiedMsg(null), 2600);
+    } catch {
+      setError("클립보드 복사에 실패했습니다.");
+    }
+  };
+
   const handleDownloadSrt = () => {
     const srt = generateSrtFromStoryboard(storyboard);
     triggerFileDownload(new Blob([srt], { type: "text/plain;charset=utf-8" }), `${baseName}.srt`);
@@ -166,14 +242,14 @@ export function ExportModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-2xl border border-zinc-800 bg-[#12151E] shadow-2xl">
+      <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-zinc-800 bg-[#12151E] shadow-2xl">
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
               <Download className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-zinc-100">영상 및 에셋 내보내기</h2>
+              <h2 className="text-base font-bold text-zinc-100">수업 자료 패키지 & 영상 내보내기</h2>
               <p className="text-xs text-zinc-400">
                 {storyboard.aspect} ({storyboard.aspect === "16:9" ? "1920×1080" : "1080×1920"}) · {storyboard.totalDurationSec.toFixed(1)}초
               </p>
@@ -191,7 +267,7 @@ export function ExportModal({
 
         <div className="space-y-4 p-5">
           {/* Options */}
-          <div className="flex items-center justify-between rounded-xl border border-zinc-800 bg-[#0D1017] px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-[#0D1017] px-4 py-3">
             <div className="flex items-center gap-4">
               <div>
                 <span className="block text-[10.5px] font-semibold text-zinc-400">프레임레이트</span>
@@ -217,7 +293,7 @@ export function ExportModal({
                   onChange={(e) => setIncludeAudio(e.target.checked)}
                   className="h-4 w-4 accent-sky-500"
                 />
-                나레이션 · SFX · BGM 오디오 포함
+                나레이션 · SFX · 덕킹 BGM 포함
               </label>
             </div>
           </div>
@@ -227,15 +303,38 @@ export function ExportModal({
             <button
               type="button"
               disabled={busy}
+              onClick={handleLessonPackZip}
+              className="flex w-full items-center justify-between rounded-xl border border-indigo-500/45 bg-gradient-to-r from-indigo-500/18 to-sky-500/15 px-4 py-3.5 text-left transition hover:from-indigo-500/25 hover:to-sky-500/22 disabled:opacity-50"
+            >
+              <div className="flex items-center gap-3">
+                <Package className="h-5 w-5 text-indigo-300" />
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-bold text-zinc-100">
+                    수업 올인원 패키지 ZIP 다운로드
+                    <span className="rounded-full bg-indigo-500/25 px-2 py-0.5 text-[10px] font-bold text-indigo-200">
+                      교실 추천
+                    </span>
+                  </div>
+                  <div className="text-xs text-zinc-300/90">
+                    MP4 영상 + 1080p 썸네일 PNG + SRT 자막 + 수업 교안·퀴즈(.md) + 챕터 + WAV + HTML
+                  </div>
+                </div>
+              </div>
+              {busy ? <Loader2 className="h-4 w-4 animate-spin text-indigo-300" /> : <Download className="h-4 w-4 text-indigo-300" />}
+            </button>
+
+            <button
+              type="button"
+              disabled={busy}
               onClick={handleBrowserExport}
-              className="flex w-full items-center justify-between rounded-xl border border-sky-500/40 bg-sky-500/12 px-4 py-3.5 text-left transition hover:bg-sky-500/20 disabled:opacity-50"
+              className="flex w-full items-center justify-between rounded-xl border border-sky-500/40 bg-sky-500/12 px-4 py-3 text-left transition hover:bg-sky-500/20 disabled:opacity-50"
             >
               <div className="flex items-center gap-3">
                 <Film className="h-5 w-5 text-sky-400" />
                 <div>
-                  <div className="text-sm font-bold text-zinc-100">브라우저 즉시 MP4 내보내기 (서버 불필요)</div>
+                  <div className="text-sm font-bold text-zinc-100">브라우저 즉시 MP4 내보내기 (WebCodecs)</div>
                   <div className="text-xs text-zinc-400">
-                    WebCodecs H.264 + AAC 결정적 프레임 캡처 · 정적 배포 환경에서도 완벽 동작
+                    WebGL+2D 캔버스 합성 + H.264/AAC 결정적 프레임 캡처
                   </div>
                 </div>
               </div>
@@ -246,7 +345,7 @@ export function ExportModal({
               type="button"
               disabled={busy || !bridgeConnected}
               onClick={handleServerRender}
-              className={`flex w-full items-center justify-between rounded-xl border px-4 py-3.5 text-left transition ${
+              className={`flex w-full items-center justify-between rounded-xl border px-4 py-3 text-left transition ${
                 bridgeConnected
                   ? "border-emerald-500/40 bg-emerald-500/12 hover:bg-emerald-500/20"
                   : "cursor-not-allowed border-zinc-800 bg-[#0D1017] opacity-60"
@@ -266,7 +365,7 @@ export function ExportModal({
                     </span>
                   </div>
                   <div className="text-xs text-zinc-400">
-                    doorlessai/explainer-video 원본 엔진(Readcheck QA + FFmpeg H.264 CRF 18 + -14 LUFS)
+                    Readcheck QA + FFmpeg CRF 18 + -14 LUFS 방송용 마스터링
                   </div>
                 </div>
               </div>
@@ -278,8 +377,32 @@ export function ExportModal({
             <button
               type="button"
               disabled={busy}
+              onClick={handleDownloadPoster}
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-[#0D1017] py-2 text-xs font-semibold text-zinc-300 hover:border-zinc-600 hover:text-zinc-100"
+            >
+              <ImageIcon className="h-3.5 w-3.5 text-pink-400" /> 썸네일 PNG
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleDownloadLessonGuide}
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-[#0D1017] py-2 text-xs font-semibold text-zinc-300 hover:border-zinc-600 hover:text-zinc-100"
+            >
+              <FileText className="h-3.5 w-3.5 text-sky-400" /> 수업 교안 MD
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleCopyChapters}
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-[#0D1017] py-2 text-xs font-semibold text-zinc-300 hover:border-zinc-600 hover:text-zinc-100"
+            >
+              <Copy className="h-3.5 w-3.5 text-indigo-400" /> 챕터 복사
+            </button>
+            <button
+              type="button"
+              disabled={busy}
               onClick={handleDownloadSrt}
-              className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-[#0D1017] py-2.5 text-xs font-semibold text-zinc-300 hover:border-zinc-600 hover:text-zinc-100"
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-[#0D1017] py-2 text-xs font-semibold text-zinc-300 hover:border-zinc-600 hover:text-zinc-100"
             >
               <FileText className="h-3.5 w-3.5 text-amber-400" /> SRT 자막
             </button>
@@ -287,7 +410,7 @@ export function ExportModal({
               type="button"
               disabled={busy}
               onClick={handleDownloadWav}
-              className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-[#0D1017] py-2.5 text-xs font-semibold text-zinc-300 hover:border-zinc-600 hover:text-zinc-100"
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-[#0D1017] py-2 text-xs font-semibold text-zinc-300 hover:border-zinc-600 hover:text-zinc-100"
             >
               <Music className="h-3.5 w-3.5 text-emerald-400" /> WAV 오디오
             </button>
@@ -295,13 +418,19 @@ export function ExportModal({
               type="button"
               disabled={busy}
               onClick={handleDownloadHtml}
-              className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-[#0D1017] py-2.5 text-xs font-semibold text-zinc-300 hover:border-zinc-600 hover:text-zinc-100"
+              className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-[#0D1017] py-2 text-xs font-semibold text-zinc-300 hover:border-zinc-600 hover:text-zinc-100"
             >
               <FileCode2 className="h-3.5 w-3.5 text-violet-400" /> HTML 씬
             </button>
           </div>
 
-          {/* Progress / Status */}
+          {copiedMsg && (
+            <div className="flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+              <CheckCircle2 className="h-3.5 w-3.5" /> {copiedMsg}
+            </div>
+          )}
+
+          {/* Progress / Status + Abort */}
           {progress && (
             <div className="rounded-xl border border-zinc-800 bg-[#0B0D12] p-3">
               <div className="mb-1.5 flex items-center justify-between text-xs">
@@ -313,7 +442,18 @@ export function ExportModal({
                   )}
                   {progress.message}
                 </span>
-                <span className="font-mono-code font-bold text-sky-400">{progress.percent}%</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono-code font-bold text-sky-400">{progress.percent}%</span>
+                  {busy && abortRef.current && (
+                    <button
+                      type="button"
+                      onClick={handleCancel}
+                      className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/25"
+                    >
+                      <StopCircle className="h-3 w-3" /> 취소
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
                 <div

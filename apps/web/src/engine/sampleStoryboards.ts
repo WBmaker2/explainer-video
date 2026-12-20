@@ -1,6 +1,152 @@
 import type { ExplainerStoryboard } from "./sceneSchema";
 
 export const SAMPLE_STORYBOARDS: Record<string, ExplainerStoryboard> = {
+  photosynthesis: {
+    title: "광합성: 식물은 어떻게 햇빛으로 밥을 만들까?",
+    lang: "ko",
+    styleId: "vox-halftone",
+    aspect: "16:9",
+    totalDurationSec: 32,
+    bgm: "bento_warm",
+    captionStyle: "edu_minimal",
+    education: {
+      gradeLevel: "중학생",
+      subject: "과학·생명",
+      learningObjectives: [
+        "광합성에 필요한 3가지 재료(물, 이산화탄소, 빛에너지)를 설명할 수 있다.",
+        "광합성 반응식의 각 기호와 생성물(포도당, 산소)의 역할을 구분할 수 있다.",
+        "식물의 광합성이 지구 생태계 산소 공급에 미치는 영향을 말할 수 있다.",
+      ],
+      keyTerms: [
+        { term: "엽록체", definition: "식물 세포 안에서 빛에너지를 흡수해 광합성을 수행하는 소기관" },
+        { term: "포도당 (C₆H₁₂O₆)", definition: "광합성으로 합성되는 식물의 기본 양분이자 에너지 저장 분자" },
+        { term: "기공", definition: "잎의 뒷면에 주로 분포하며 이산화탄소와 산소가 드나드는 미세 구멍" },
+      ],
+    },
+    beats: [
+      {
+        id: "beat-1",
+        startSec: 0,
+        endSec: 4.8,
+        chapterTitle: "01 · 수업 도입 질문",
+        archetype: "paradox-hook",
+        headline: "거대한 나무의 90%는 공기에서 왔다",
+        subline: "흙을 먹어서 자라는 게 아니라, 눈에 보이지 않는 기체와 햇빛으로 몸을 만듭니다",
+        narration: "수십 톤짜리 거대한 참나무는 흙을 먹고 자란 걸까요? 놀랍게도 나무 무게의 대부분은 공기 중 이산화탄소와 물, 그리고 햇빛으로 만들어졌습니다.",
+        sfx: [
+          { offsetSec: 0.2, type: "sub_drop" },
+          { offsetSec: 1.9, type: "chime" },
+        ],
+        data: {
+          metricPrimary: "90%",
+          metricSecondary: "공기와 물이 햇빛으로 바뀐 식물의 몸체",
+          badgeText: "중등 과학 · 광합성",
+        },
+      },
+      {
+        id: "beat-2",
+        startSec: 4.8,
+        endSec: 11.0,
+        chapterTitle: "02 · 광합성 반응식 해부",
+        archetype: "formula-breakdown",
+        headline: "햇빛이 만드는 화학 레시피",
+        subline: "엽록체 안에서 물과 이산화탄소가 빛에너지를 만나 포도당과 산소로 바뀝니다",
+        narration: "광합성 공식을 분해해 보면 아주 단순합니다. 뿌리가 흡수한 물과 기공으로 들어온 이산화탄소가 빛에너지를 받아 포도당과 산소를 만들어 냅니다.",
+        sfx: [
+          { offsetSec: 0.25, type: "whoosh" },
+          { offsetSec: 2.2, type: "marker" },
+        ],
+        data: {
+          formulaExpression: "6CO₂ + 6H₂O + 빛 → C₆H₁₂O₆ + 6O₂",
+          items: [
+            { label: "CO₂ + H₂O", detail: "공기와 뿌리에서 얻는 재료" },
+            { label: "빛에너지", detail: "엽록체가 흡수하는 에너지원", highlight: true },
+            { label: "C₆H₁₂O₆", detail: "식물이 저장하는 양분(포도당)", highlight: true },
+            { label: "O₂", detail: "지구 생물이 숨 쉬는 산소" },
+          ],
+        },
+      },
+      {
+        id: "beat-3",
+        startSec: 11.0,
+        endSec: 16.5,
+        chapterTitle: "03 · 지구 산소 생산 비중",
+        archetype: "donut-breakdown",
+        headline: "우리가 숨 쉬는 산소는 어디서 올까?",
+        subline: "육지의 숲뿐만 아니라 바다 속 식물성 플랑크톤도 거대한 산소 공장입니다",
+        narration: "흥미로운 점은 지구 산소의 절반 이상이 숲이 아니라 바다 속 미세 조류와 식물성 플랑크톤의 광합성에서 만들어진다는 사실입니다.",
+        sfx: [
+          { offsetSec: 0.2, type: "whoosh" },
+          { offsetSec: 1.8, type: "pop" },
+        ],
+        data: {
+          metricPrimary: "O₂ 100%",
+          items: [
+            { label: "해양 플랑크톤·조류", value: 55, detail: "바다 속 미세 광합성 생물", highlight: true },
+            { label: "열대우림·육지 숲", value: 35, detail: "아마존 등 산림 생태계" },
+            { label: "초원·농작물 기타", value: 10, detail: "육상 풀과 작물" },
+          ],
+        },
+      },
+      {
+        id: "beat-4",
+        startSec: 16.5,
+        endSec: 22.0,
+        chapterTitle: "04 · 흔한 오개념 교정",
+        archetype: "split-contrast",
+        headline: "식물도 밤낮없이 호흡한다",
+        subline: "광합성은 빛이 있을 때만 일어나지만, 세포 호흡은 24시간 계속됩니다",
+        narration: "시험에 자주 나오는 오개념 하나를 짚고 넘어갑시다. 식물은 광합성만 하는 것이 아니라 낮에도 밤에도 살아가기 위해 산소를 쓰는 호흡을 계속합니다.",
+        sfx: [
+          { offsetSec: 0.25, type: "whoosh" },
+          { offsetSec: 2.3, type: "marker" },
+        ],
+        data: {
+          leftTitle: "흔한 오개념",
+          rightTitle: "정확한 과학 원리",
+          leftPoints: ["식물은 낮에 광합성, 밤에만 호흡", "광합성 장소는 식물 뿌리", "물이 없어도 햇빛만으로 양분 생성"],
+          rightPoints: ["호흡은 24시간, 광합성은 빛 있을 때", "광합성 장소는 잎 세포의 엽록체", "물·이산화탄소·빛 3요소 모두 필수"],
+        },
+      },
+      {
+        id: "beat-5",
+        startSec: 22.0,
+        endSec: 28.0,
+        chapterTitle: "05 · 수업 형성평가 퀴즈",
+        archetype: "quiz-check",
+        headline: "확인 퀴즈: 광합성의 최종 생성물은?",
+        subline: "잠시 멈추고 3초 동안 정답을 먼저 생각해 보세요!",
+        narration: "수업 확인 퀴즈입니다. 다음 중 식물이 광합성을 통해 새롭게 만들어 내는 물질의 조합은 무엇일까요? 잠시 생각해 보세요. 정답은 B, 포도당과 산소입니다!",
+        sfx: [
+          { offsetSec: 0.2, type: "radar_ping" },
+          { offsetSec: 3.5, type: "chime" },
+        ],
+        data: {
+          quizOptions: ["물과 이산화탄소", "포도당과 산소", "질소와 수증기", "탄소와 철분"],
+          quizAnswerIndex: 1,
+          quizExplanation: "물 + 이산화탄소(재료)가 빛을 받아 포도당 + 산소(생성물)로 전환됩니다.",
+        },
+      },
+      {
+        id: "beat-6",
+        startSec: 28.0,
+        endSec: 32.0,
+        chapterTitle: "06 · 오늘 수업 핵심 정리",
+        archetype: "quote-verdict",
+        headline: "광합성은 빛을 생명으로 바꾸는 엔진",
+        subline: "태양 에너지 → 화학 에너지(포도당) 저장이 모든 먹이사슬의 출발점입니다",
+        narration: "결국 광합성은 태양의 빛에너지를 생물이 쓸 수 있는 화학 에너지로 바꿔 주는 지구 생태계의 첫 번째 발전소입니다.",
+        sfx: [
+          { offsetSec: 0.2, type: "riser" },
+          { offsetSec: 1.8, type: "stamp" },
+        ],
+        data: {
+          badgeText: "CORE SUMMARY",
+          metricPrimary: "빛 → 생명 에너지",
+        },
+      },
+    ],
+  },
   quantum: {
     title: "양자 얽힘: 우주 반대편이 동시에 바뀌는 이유",
     lang: "ko",
@@ -8,6 +154,18 @@ export const SAMPLE_STORYBOARDS: Record<string, ExplainerStoryboard> = {
     aspect: "16:9",
     totalDurationSec: 26,
     bgm: "editorial_pulse",
+    education: {
+      gradeLevel: "고등학생",
+      subject: "과학·물리",
+      learningObjectives: [
+        "양자 중첩과 양자 얽힘의 관계를 파동함수 관점에서 이해한다.",
+        "양자 얽힘이 광속 제한(상대성 이론)을 위반하지 않는 이유를 설명한다.",
+      ],
+      keyTerms: [
+        { term: "양자 얽힘", definition: "두 입자가 하나의 양자 상태를 공유해 거리와 무관하게 측정 결과가 상관되는 현상" },
+        { term: "파동함수 붕괴", definition: "관측 순간 중첩된 확률 상태가 하나의 확정값으로 결정되는 과정" },
+      ],
+    },
     beats: [
       {
         id: "beat-1",
@@ -113,6 +271,110 @@ export const SAMPLE_STORYBOARDS: Record<string, ExplainerStoryboard> = {
       },
     ],
   },
+  submarineCable: {
+    title: "해저 광케이블: 세계 인터넷의 99%는 바다 밑에 있다",
+    lang: "ko",
+    styleId: "llm-transformer-3d",
+    aspect: "16:9",
+    totalDurationSec: 24,
+    bgm: "cyber_grid",
+    education: {
+      gradeLevel: "고등학생",
+      subject: "정보·AI·코딩",
+      learningObjectives: [
+        "인터넷 데이터가 인공위성이 아닌 해저 광케이블로 전송되는 이유를 이해한다.",
+        "패킷 라우팅과 광섬유 전반사 통신 원리를 연결해 설명할 수 있다.",
+      ],
+      keyTerms: [
+        { term: "전반사", definition: "빛이 굴절률이 큰 광섬유 코어 내부에서 반사되며 손실 없이 전달되는 현상" },
+        { term: "지연 시간 (Latency)", definition: "데이터 패킷이 출발지에서 목적지까지 도달하는 데 걸리는 시간" },
+      ],
+    },
+    beats: [
+      {
+        id: "beat-1",
+        startSec: 0,
+        endSec: 4.5,
+        chapterTitle: "01 · 위성의 착각",
+        archetype: "paradox-hook",
+        headline: "국제 인터넷의 99%는 바다 밑으로 흐른다",
+        subline: "우주 위성이 아니라 정원 호스 굵기의 해저 광섬유가 지구를 잇습니다",
+        narration: "해외 웹사이트에 접속할 때 데이터가 인공위성을 거친다고 생각하셨나요? 사실 전 세계 대륙 간 트래픽의 99퍼센트는 깊은 바다 밑 광케이블을 통과합니다.",
+        sfx: [{ offsetSec: 0.2, type: "sub_drop" }],
+        data: {
+          metricPrimary: "99%",
+          metricSecondary: "해저 광케이블이 담당하는 국제 데이터 비중",
+          badgeText: "GLOBAL NETWORK",
+        },
+      },
+      {
+        id: "beat-2",
+        startSec: 4.5,
+        endSec: 11.5,
+        chapterTitle: "02 · 대륙을 잇는 해저 경로",
+        archetype: "world-map-route",
+        headline: "부산에서 미국까지 빛으로 0.1초",
+        subline: "태평양과 대서양 해저에 깔린 140만 km의 광섬유가 실시간으로 연결됩니다",
+        narration: "서울에서 보낸 요청은 부산 해저 육양국을 거쳐 도쿄와 태평양 해저를 지나 0.1초 만에 미국 캘리포니아와 유럽 런던까지 도달합니다.",
+        sfx: [
+          { offsetSec: 0.25, type: "whoosh" },
+          { offsetSec: 2.0, type: "radar_ping" },
+        ],
+        data: {
+          mapPoints: [
+            { label: "서울·부산", lon: 129.0, lat: 35.1, highlight: true },
+            { label: "도쿄", lon: 139.7, lat: 35.7 },
+            { label: "캘리포니아", lon: -122.4, lat: 37.8, highlight: true },
+            { label: "런던", lon: -0.1, lat: 51.5 },
+          ],
+        },
+      },
+      {
+        id: "beat-3",
+        startSec: 11.5,
+        endSec: 18.5,
+        chapterTitle: "03 · 패킷 추적 명령어",
+        archetype: "code-terminal-diff",
+        headline: "내 데이터가 바다를 건너는 경로 확인",
+        subline: "traceroute 명령 한 줄로 패킷이 거치는 해저 라우터를 실시간 추적합니다",
+        narration: "터미널에서 traceroute를 실행해 보면, 내 컴퓨터에서 출발한 패킷이 국내 통신망을 지나 태평양 해저 구간에서 약 110밀리초가 걸리는 것을 직접 볼 수 있습니다.",
+        sfx: [
+          { offsetSec: 0.2, type: "keystroke" },
+          { offsetSec: 1.5, type: "keystroke" },
+        ],
+        data: {
+          codeTitle: "network-lab — zsh",
+          codeLines: [
+            "$ traceroute wikipedia.org",
+            " 1  seoul-gateway.kr        2.1 ms",
+            " 2  busan-landing-station   8.4 ms",
+            "+3  trans-pacific-cable   112.6 ms  # 해저 9,000km 광섬유",
+            " 4  san-jose-ix.us        118.2 ms",
+            " 5  wikipedia.org         121.0 ms  ✓ 연결 완료",
+          ],
+          highlightLines: [4, 6],
+        },
+      },
+      {
+        id: "beat-4",
+        startSec: 18.5,
+        endSec: 24.0,
+        chapterTitle: "04 · 핵심 정리",
+        archetype: "quote-verdict",
+        headline: "클라우드의 실체는 바다 밑 유리 섬유",
+        subline: "위성보다 10배 빠르고 수천 배 넓은 대역폭이 오늘날의 AI와 웹을 지탱합니다",
+        narration: "하늘에 떠 있을 것 같은 클라우드 인터넷의 진짜 심장은, 깊은 바다 속에서 빛을 실어 나르는 가느다란 유리 섬유입니다.",
+        sfx: [
+          { offsetSec: 0.2, type: "riser" },
+          { offsetSec: 2.1, type: "stamp" },
+        ],
+        data: {
+          badgeText: "NETWORK INSIGHT",
+          metricPrimary: "FIBER OPTICS",
+        },
+      },
+    ],
+  },
   compound: {
     title: "복리의 마법: 왜 마지막 10년이 전부일까?",
     lang: "ko",
@@ -120,6 +382,17 @@ export const SAMPLE_STORYBOARDS: Record<string, ExplainerStoryboard> = {
     aspect: "16:9",
     totalDurationSec: 22,
     bgm: "finance_drive",
+    education: {
+      gradeLevel: "고등학생",
+      subject: "수학·경제",
+      learningObjectives: [
+        "단리(선형 증가)와 복리(지수 증가)의 그래프 차이를 수학적으로 비교한다.",
+        "시간 변수가 지수 함수 결과에 미치는 결정적 영향을 설명한다.",
+      ],
+      keyTerms: [
+        { term: "복리 (Compound Interest)", definition: "원금뿐 아니라 누적된 이자에도 다시 이자가 붙는 지수적 증가 방식" },
+      ],
+    },
     beats: [
       {
         id: "beat-1",
@@ -205,33 +478,45 @@ export const SAMPLE_STORYBOARDS: Record<string, ExplainerStoryboard> = {
 
 export const EXAMPLE_PROMPTS_KO = [
   {
-    label: "트랜스포머 어텐션",
-    topic: "LLM의 트랜스포머 어텐션(Attention) 메커니즘이 문맥을 이해하는 원리",
-    styleId: "llm-transformer-3d",
-  },
-  {
-    label: "양자 얽힘",
-    topic: "양자 얽힘은 왜 빛보다 빠르게 연결되는 것처럼 보일까?",
-    styleId: "kurzgesagt-cosmos",
-  },
-  {
-    label: "복리의 마법",
-    topic: "복리 효과가 초반엔 지루하다가 마지막 10년에 폭발하는 수학적 이유",
-    styleId: "wealth-scale-skyscraper",
-  },
-  {
-    label: "HTTP/3 QUIC",
-    topic: "HTTP/3가 TCP를 버리고 UDP 기반 QUIC을 선택한 이유와 속도 개선 원리",
-    styleId: "system-arch-iso",
-  },
-  {
-    label: "도파민 보상 회로",
-    topic: "쇼츠와 숏폼 알고리즘이 뇌의 도파민 보상 회로를 자극하는 방식",
-    styleId: "dopamine-brain-spike",
-  },
-  {
-    label: "해저 케이블",
-    topic: "전 세계 인터넷 트래픽의 99%가 위성이 아니라 해저 광케이블로 흐르는 이유",
+    label: "광합성 (중등 과학)",
+    topic: "식물의 광합성 원리와 반응식, 지구 산소 공급에서의 역할을 중학생 눈높이로 설명해줘",
     styleId: "vox-halftone",
+    subject: "과학·물리·생명",
+    gradeLevel: "중학생",
+  },
+  {
+    label: "뉴턴 제2법칙 F=ma",
+    topic: "뉴턴의 운동 제2법칙 F=ma의 의미와 질량·가속도 관계를 일상 예시와 퀴즈로 설명해줘",
+    styleId: "casually-minimal-doodle",
+    subject: "과학·물리·생명",
+    gradeLevel: "고등학생",
+  },
+  {
+    label: "피타고라스 정리",
+    topic: "피타고라스 정리(a²+b²=c²)가 성립하는 직관적 원리와 실생활 측량 활용",
+    styleId: "algorithm-manim-canvas",
+    subject: "수학·통계",
+    gradeLevel: "중학생",
+  },
+  {
+    label: "트랜스포머 어텐션",
+    topic: "AI LLM의 트랜스포머 어텐션 메커니즘이 문맥을 이해하는 원리",
+    styleId: "llm-transformer-3d",
+    subject: "정보·AI·코딩",
+    gradeLevel: "고등학생",
+  },
+  {
+    label: "실크로드와 문명 교류",
+    topic: "고대 실크로드가 동서양의 기술·종교·경제를 어떻게 연결했는지 지도로 설명해줘",
+    styleId: "geohistory-map-chronicle",
+    subject: "사회·역사·지리",
+    gradeLevel: "중학생",
+  },
+  {
+    label: "인플레이션과 구매력",
+    topic: "인플레이션이 발생하면 왜 같은 만 원으로 살 수 있는 물건이 줄어드는지 쉽게 설명해줘",
+    styleId: "inflation-basket-shrink",
+    subject: "경제·금융",
+    gradeLevel: "고등학생",
   },
 ];

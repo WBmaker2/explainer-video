@@ -3,9 +3,31 @@ import type { BeatAudioClip } from "./geminiTts";
 
 /**
  * Procedural Web Audio Foley & Ambient BGM synthesizer mirroring
- * doorlessai/explainer-video's core/audio/synth_audio.py, usable for
- * both live preview and offline mixdown into browser-exported video.
+ * doorlessai/explainer-video's core/audio/synth_audio.py, with
+ * dynamic voice sidechain ducking (-9dB) and live preview BGM playback.
  */
+
+export interface DuckWindow {
+  start: number;
+  end: number;
+}
+
+export function computeVoiceDuckWindows(
+  storyboard: ExplainerStoryboard,
+  voiceClips: Record<string, BeatAudioClip>
+): DuckWindow[] {
+  const windows: DuckWindow[] = [];
+  for (const beat of storyboard.beats) {
+    const clip = voiceClips[beat.id];
+    if (!clip) continue;
+    const start = Math.max(0, beat.startSec + 0.08);
+    const end = Math.min(storyboard.totalDurationSec, start + Math.max(0.4, clip.durationSec));
+    if (end > start) {
+      windows.push({ start, end });
+    }
+  }
+  return windows;
+}
 
 export function scheduleSfxOnContext(
   ctx: BaseAudioContext,
@@ -177,22 +199,37 @@ function scheduleAmbientBgm(
   destination: AudioNode,
   preset: BgmPreset,
   durationSec: number,
-  ducked = false
+  duckWindows: DuckWindow[] = []
 ): void {
   const chords = BGM_CHORDS[preset] || BGM_CHORDS.editorial_pulse;
   const barDur = 3.2;
-  const baseGain = ducked ? 0.055 : 0.11;
+  const fullGain = 0.115;
+  const duckedGain = 0.04; // ~ -9dB sidechain ducking under narration
 
-  const bgmGain = ctx.createGain();
-  bgmGain.gain.setValueAtTime(0.001, 0);
-  bgmGain.gain.linearRampToValueAtTime(baseGain, Math.min(0.8, durationSec * 0.2));
-  bgmGain.gain.setValueAtTime(baseGain, Math.max(0.8, durationSec - 1.2));
-  bgmGain.gain.linearRampToValueAtTime(0.001, durationSec);
+  const masterGain = ctx.createGain();
+  masterGain.gain.setValueAtTime(0.001, 0);
+  masterGain.gain.linearRampToValueAtTime(fullGain, Math.min(0.6, durationSec * 0.18));
+  masterGain.gain.setValueAtTime(fullGain, Math.max(0.6, durationSec - 1.0));
+  masterGain.gain.linearRampToValueAtTime(0.001, durationSec);
+
+  const duckNode = ctx.createGain();
+  duckNode.gain.setValueAtTime(1.0, 0);
+  const duckRatio = duckedGain / fullGain;
+  for (const w of duckWindows) {
+    const attackStart = Math.max(0, w.start - 0.12);
+    const attackEnd = Math.min(durationSec, w.start + 0.06);
+    const releaseStart = Math.min(durationSec, w.end);
+    const releaseEnd = Math.min(durationSec, w.end + 0.32);
+    duckNode.gain.setValueAtTime(1.0, attackStart);
+    duckNode.gain.linearRampToValueAtTime(duckRatio, attackEnd);
+    duckNode.gain.setValueAtTime(duckRatio, releaseStart);
+    duckNode.gain.linearRampToValueAtTime(1.0, releaseEnd);
+  }
 
   const filter = ctx.createBiquadFilter();
   filter.type = "lowpass";
-  filter.frequency.value = preset === "cyber_grid" ? 1100 : 720;
-  bgmGain.connect(filter).connect(destination);
+  filter.frequency.value = preset === "cyber_grid" ? 1150 : 760;
+  masterGain.connect(duckNode).connect(filter).connect(destination);
 
   for (let start = 0, barIdx = 0; start < durationSec; start += barDur, barIdx++) {
     const chord = chords[barIdx % chords.length];
@@ -206,15 +243,113 @@ function scheduleAmbientBgm(
       env.gain.linearRampToValueAtTime(0.32, start + 0.35);
       env.gain.setValueAtTime(0.28, Math.max(start + 0.4, segEnd - 0.35));
       env.gain.linearRampToValueAtTime(0.001, segEnd);
-      osc.connect(env).connect(bgmGain);
+      osc.connect(env).connect(masterGain);
       osc.start(start);
       osc.stop(segEnd + 0.05);
     }
   }
 }
 
+export interface LiveBgmHandle {
+  stop: () => void;
+  setDucked: (ducked: boolean) => void;
+}
+
 /**
- * Renders a complete stereo AudioBuffer (narration + sidechain-ducked BGM + Foley SFX)
+ * Starts a gentle looping ambient BGM bed on a live AudioContext during preview playback.
+ */
+export function startLivePreviewBgm(
+  ctx: AudioContext,
+  preset: BgmPreset,
+  initialDucked = false
+): LiveBgmHandle {
+  const chords = BGM_CHORDS[preset] || BGM_CHORDS.editorial_pulse;
+  const master = ctx.createGain();
+  const fullGain = 0.085;
+  const duckedGain = 0.032;
+  master.gain.setValueAtTime(0.001, ctx.currentTime);
+  master.gain.linearRampToValueAtTime(initialDucked ? duckedGain : fullGain, ctx.currentTime + 0.35);
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.frequency.value = preset === "cyber_grid" ? 1080 : 720;
+  master.connect(filter).connect(ctx.destination);
+
+  let stopped = false;
+  let barIdx = 0;
+  let timerId = 0;
+  const activeOscs = new Set<OscillatorNode>();
+
+  const playNextBar = () => {
+    if (stopped) return;
+    const now = ctx.currentTime;
+    const barDur = 3.2;
+    const chord = chords[barIdx % chords.length];
+    barIdx++;
+
+    for (const freq of chord) {
+      const osc = ctx.createOscillator();
+      osc.type = preset === "cyber_grid" ? "triangle" : "sine";
+      osc.frequency.setValueAtTime(freq, now);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.001, now);
+      env.gain.linearRampToValueAtTime(0.32, now + 0.4);
+      env.gain.setValueAtTime(0.28, now + barDur - 0.4);
+      env.gain.linearRampToValueAtTime(0.001, now + barDur);
+      osc.connect(env).connect(master);
+      osc.start(now);
+      osc.stop(now + barDur + 0.05);
+      activeOscs.add(osc);
+      osc.onended = () => activeOscs.delete(osc);
+    }
+
+    timerId = window.setTimeout(playNextBar, (barDur - 0.08) * 1000);
+  };
+
+  playNextBar();
+
+  return {
+    setDucked(ducked: boolean) {
+      if (stopped) return;
+      const now = ctx.currentTime;
+      master.gain.cancelScheduledValues(now);
+      master.gain.setValueAtTime(master.gain.value, now);
+      master.gain.linearRampToValueAtTime(ducked ? duckedGain : fullGain, now + 0.18);
+    },
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      window.clearTimeout(timerId);
+      const now = ctx.currentTime;
+      try {
+        master.gain.cancelScheduledValues(now);
+        master.gain.setValueAtTime(master.gain.value, now);
+        master.gain.linearRampToValueAtTime(0.0001, now + 0.12);
+      } catch {
+        // ignore closed context
+      }
+      setTimeout(() => {
+        activeOscs.forEach((osc) => {
+          try {
+            osc.stop();
+          } catch {
+            // ignore
+          }
+        });
+        activeOscs.clear();
+        try {
+          master.disconnect();
+          filter.disconnect();
+        } catch {
+          // ignore
+        }
+      }, 150);
+    },
+  };
+}
+
+/**
+ * Renders a complete stereo AudioBuffer (narration + dynamic sidechain-ducked BGM + Foley SFX)
  * offline in the browser for direct export or synced playback.
  */
 export async function renderMixedAudioTrack(params: {
@@ -229,10 +364,10 @@ export async function renderMixedAudioTrack(params: {
   const frameCount = Math.ceil(totalSec * sampleRate);
   const offline = new OfflineAudioContext(2, frameCount, sampleRate);
 
-  const hasVoice = Object.keys(params.voiceClips).length > 0;
+  const duckWindows = computeVoiceDuckWindows(params.storyboard, params.voiceClips);
 
   if (params.includeBgm !== false) {
-    scheduleAmbientBgm(offline, offline.destination, params.storyboard.bgm, totalSec, hasVoice);
+    scheduleAmbientBgm(offline, offline.destination, params.storyboard.bgm, totalSec, duckWindows);
   }
 
   if (params.includeSfx !== false) {

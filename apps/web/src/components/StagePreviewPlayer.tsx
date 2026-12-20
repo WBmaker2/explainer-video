@@ -10,18 +10,30 @@ import {
   ShieldCheck,
   AlertTriangle,
   Subtitles,
+  Maximize2,
+  Minimize2,
+  Music,
+  Sparkles,
 } from "lucide-react";
-import type { ExplainerStoryboard } from "../engine/sceneSchema";
+import {
+  CAPTION_STYLES,
+  CAPTION_STYLE_LABELS_KO,
+  type CaptionStyle,
+  type ExplainerStoryboard,
+} from "../engine/sceneSchema";
+import type { CompiledStagePayload } from "../engine/sceneCompiler";
 import { speakBeatWithWebSpeech, stopWebSpeech, type BeatAudioClip, type TtsProvider } from "../engine/geminiTts";
-import { scheduleSfxOnContext } from "../engine/webAudioSynth";
+import { scheduleSfxOnContext, startLivePreviewBgm, type LiveBgmHandle } from "../engine/webAudioSynth";
 
 export interface StagePreviewHandle {
   getIframe: () => HTMLIFrameElement | null;
   seekTo: (sec: number) => void;
   pause: () => void;
+  updatePayload: (payload: CompiledStagePayload) => void;
+  runFullReadcheck: () => ReadcheckSummary;
 }
 
-interface ReadcheckSummary {
+export interface ReadcheckSummary {
   passed: boolean;
   checkedFrames: number;
   issueCount: number;
@@ -35,9 +47,14 @@ interface StagePreviewPlayerProps {
   ttsProvider: TtsProvider;
   aspect: "16:9" | "9:16";
   showCaptions: boolean;
+  captionStyle: CaptionStyle;
+  skinLabel?: string;
+  stageErrors: string[];
   onAspectChange: (aspect: "16:9" | "9:16") => void;
   onToggleCaptions: () => void;
+  onCaptionStyleChange: (style: CaptionStyle) => void;
   onActiveBeatChange?: (beatId: string) => void;
+  onStageError?: (message: string) => void;
 }
 
 function formatTime(sec: number): string {
@@ -56,22 +73,31 @@ export const StagePreviewPlayer = forwardRef<StagePreviewHandle, StagePreviewPla
       ttsProvider,
       aspect,
       showCaptions,
+      captionStyle,
+      skinLabel,
+      stageErrors,
       onAspectChange,
       onToggleCaptions,
+      onCaptionStyleChange,
       onActiveBeatChange,
+      onStageError,
     },
     ref
   ) {
     const iframeRef = useRef<HTMLIFrameElement | null>(null);
+    const theaterContainerRef = useRef<HTMLDivElement | null>(null);
     const [playing, setPlaying] = useState(false);
     const [currentTime, setCurrentTime] = useState(1.6);
     const [muted, setMuted] = useState(false);
+    const [bgmEnabled, setBgmEnabled] = useState(true);
     const [stageReady, setStageReady] = useState(false);
+    const [isFullscreen, setIsFullscreen] = useState(false);
     const [qaResult, setQaResult] = useState<ReadcheckSummary | null>(null);
 
     const timeRef = useRef(1.6);
     const playingRef = useRef(false);
     const audioCtxRef = useRef<AudioContext | null>(null);
+    const liveBgmRef = useRef<LiveBgmHandle | null>(null);
     const activeAudioElRef = useRef<HTMLAudioElement | null>(null);
     const triggeredBeatsRef = useRef<Set<string>>(new Set());
     const triggeredSfxRef = useRef<Set<string>>(new Set());
@@ -84,29 +110,77 @@ export const StagePreviewPlayer = forwardRef<StagePreviewHandle, StagePreviewPla
         activeAudioElRef.current.pause();
         activeAudioElRef.current = null;
       }
+      if (liveBgmRef.current) {
+        liveBgmRef.current.stop();
+        liveBgmRef.current = null;
+      }
       stopWebSpeech();
     }, []);
 
-    const seekIframe = useCallback((t: number) => {
-      const clamped = Math.max(0, Math.min(totalDur - 0.001, t));
-      timeRef.current = clamped;
-      setCurrentTime(clamped);
+    const seekIframe = useCallback(
+      (t: number) => {
+        const clamped = Math.max(0, Math.min(totalDur - 0.001, t));
+        timeRef.current = clamped;
+        setCurrentTime(clamped);
 
-      const win = iframeRef.current?.contentWindow as (Window & { seekTo?: (sec: number) => void }) | null;
-      if (win && typeof win.seekTo === "function") {
-        win.seekTo(clamped);
-      } else {
-        iframeRef.current?.contentWindow?.postMessage({ type: "seek", time: clamped }, "*");
+        const win = iframeRef.current?.contentWindow as (Window & { seekTo?: (sec: number) => void }) | null;
+        if (win && typeof win.seekTo === "function") {
+          win.seekTo(clamped);
+        } else {
+          iframeRef.current?.contentWindow?.postMessage({ type: "seek", time: clamped }, "*");
+        }
+
+        const activeBeat =
+          storyboard.beats.find(
+            (b, idx) => clamped >= b.startSec && (clamped < b.endSec || idx === storyboard.beats.length - 1)
+          ) || storyboard.beats[0];
+        if (activeBeat && activeBeat.id !== lastBeatIdRef.current) {
+          lastBeatIdRef.current = activeBeat.id;
+          onActiveBeatChange?.(activeBeat.id);
+        }
+      },
+      [storyboard.beats, totalDur, onActiveBeatChange]
+    );
+
+    const runReadcheckInternal = useCallback((): ReadcheckSummary => {
+      const win = iframeRef.current?.contentWindow as (Window & {
+        __EXPLAINER_READCHECK__?: (t: number) => {
+          textCount: number;
+          outOfBounds: Array<{ text: string }>;
+          overlaps: Array<{ a: string; b: string; iou: number }>;
+        };
+      }) | null;
+
+      if (!win || typeof win.__EXPLAINER_READCHECK__ !== "function") {
+        return {
+          passed: false,
+          checkedFrames: 0,
+          issueCount: 1,
+          issues: ["스테이지가 아직 로드되지 않았습니다."],
+        };
       }
 
-      const activeBeat =
-        storyboard.beats.find((b, idx) => clamped >= b.startSec && (clamped < b.endSec || idx === storyboard.beats.length - 1)) ||
-        storyboard.beats[0];
-      if (activeBeat && activeBeat.id !== lastBeatIdRef.current) {
-        lastBeatIdRef.current = activeBeat.id;
-        onActiveBeatChange?.(activeBeat.id);
+      const issues: string[] = [];
+      let checked = 0;
+      for (const beat of storyboard.beats) {
+        const sampleT = Number(((beat.startSec + beat.endSec) / 2).toFixed(2));
+        const res = win.__EXPLAINER_READCHECK__(sampleT);
+        checked++;
+        for (const oob of res.outOfBounds || []) {
+          issues.push(`[${beat.chapterTitle}] 화면 이탈: "${oob.text}"`);
+        }
+        for (const ov of res.overlaps || []) {
+          issues.push(`[${beat.chapterTitle}] 텍스트 겹침(${Math.round(ov.iou * 100)}%): "${ov.a}" ↔ "${ov.b}"`);
+        }
       }
-    }, [storyboard.beats, totalDur, onActiveBeatChange]);
+      seekIframe(timeRef.current);
+      return {
+        passed: issues.length === 0,
+        checkedFrames: checked,
+        issueCount: issues.length,
+        issues,
+      };
+    }, [storyboard.beats, seekIframe]);
 
     useImperativeHandle(
       ref,
@@ -125,11 +199,20 @@ export const StagePreviewPlayer = forwardRef<StagePreviewHandle, StagePreviewPla
           playingRef.current = false;
           stopAllAudio();
         },
+        updatePayload: (payload: CompiledStagePayload) => {
+          iframeRef.current?.contentWindow?.postMessage({ type: "updatePayload", payload }, "*");
+        },
+        runFullReadcheck: () => {
+          setPlaying(false);
+          const summary = runReadcheckInternal();
+          setQaResult(summary);
+          return summary;
+        },
       }),
-      [seekIframe, stopAllAudio]
+      [seekIframe, stopAllAudio, runReadcheckInternal]
     );
 
-    // Reset state when compiled HTML reloads
+    // Reset only when iframe srcDoc HTML itself reloads (mode switch or Track B edit)
     useEffect(() => {
       setStageReady(false);
       setQaResult(null);
@@ -140,20 +223,55 @@ export const StagePreviewPlayer = forwardRef<StagePreviewHandle, StagePreviewPla
       triggeredSfxRef.current.clear();
     }, [html, stopAllAudio]);
 
+    // Listen to stageReady and stageError postMessages from iframe
     useEffect(() => {
       const onMessage = (ev: MessageEvent) => {
         if (ev.data?.type === "stageReady") {
           setStageReady(true);
-          // Pause iframe internal clock so parent React loop owns exact playback + audio sync
           iframeRef.current?.contentWindow?.postMessage({ type: "pause" }, "*");
-          seekIframe(timeRef.current);
+          seekIframe(Math.min(timeRef.current, totalDur - 0.05));
+        } else if (ev.data?.type === "stageError" && typeof ev.data.message === "string") {
+          onStageError?.(ev.data.message);
         }
       };
       window.addEventListener("message", onMessage);
       return () => window.removeEventListener("message", onMessage);
-    }, [seekIframe]);
+    }, [seekIframe, totalDur, onStageError]);
 
-    // Playback loop with synchronized Gemini WAV / Web Speech + Web Audio SFX
+    // Track fullscreen state
+    useEffect(() => {
+      const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+      document.addEventListener("fullscreenchange", onFsChange);
+      return () => document.removeEventListener("fullscreenchange", onFsChange);
+    }, []);
+
+    // Classroom keyboard shortcuts (Space: play/pause, Left/Right: +/- 0.5s)
+    useEffect(() => {
+      const onKeyDown = (ev: KeyboardEvent) => {
+        const tag = (ev.target as HTMLElement | null)?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        if (ev.code === "Space") {
+          ev.preventDefault();
+          setPlaying((p) => !p);
+        } else if (ev.code === "ArrowRight") {
+          ev.preventDefault();
+          stopAllAudio();
+          triggeredBeatsRef.current.clear();
+          triggeredSfxRef.current.clear();
+          seekIframe(timeRef.current + 0.5);
+        } else if (ev.code === "ArrowLeft") {
+          ev.preventDefault();
+          stopAllAudio();
+          triggeredBeatsRef.current.clear();
+          triggeredSfxRef.current.clear();
+          seekIframe(Math.max(0, timeRef.current - 0.5));
+        }
+      };
+      window.addEventListener("keydown", onKeyDown);
+      return () => window.removeEventListener("keydown", onKeyDown);
+    }, [seekIframe, stopAllAudio]);
+
+    // Playback loop with synchronized Gemini WAV / Web Speech + Web Audio SFX + Live BGM with dynamic ducking
     useEffect(() => {
       playingRef.current = playing;
       if (!playing) {
@@ -162,11 +280,20 @@ export const StagePreviewPlayer = forwardRef<StagePreviewHandle, StagePreviewPla
       }
 
       if (!muted && !audioCtxRef.current) {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const AudioCtx =
+          window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         audioCtxRef.current = new AudioCtx();
       }
       if (audioCtxRef.current?.state === "suspended") {
         audioCtxRef.current.resume().catch(() => {});
+      }
+
+      if (!muted && bgmEnabled && audioCtxRef.current) {
+        liveBgmRef.current = startLivePreviewBgm(
+          audioCtxRef.current,
+          storyboard.bgm,
+          Object.keys(voiceClips).length > 0
+        );
       }
 
       let rafId = 0;
@@ -189,13 +316,17 @@ export const StagePreviewPlayer = forwardRef<StagePreviewHandle, StagePreviewPla
 
         seekIframe(nextT);
 
-        // Trigger narration + SFX cues
         if (!muted) {
+          let isVoiceActiveNow = false;
           for (const beat of storyboard.beats) {
             const voiceStart = beat.startSec + 0.08;
+            const clip = voiceClips[beat.id];
+            if (clip && nextT >= voiceStart && nextT <= voiceStart + clip.durationSec) {
+              isVoiceActiveNow = true;
+            }
+
             if (!triggeredBeatsRef.current.has(beat.id) && nextT >= voiceStart && nextT < beat.endSec - 0.4) {
               triggeredBeatsRef.current.add(beat.id);
-              const clip = voiceClips[beat.id];
               if (clip) {
                 if (activeAudioElRef.current) activeAudioElRef.current.pause();
                 const el = new Audio(clip.blobUrl);
@@ -217,19 +348,32 @@ export const StagePreviewPlayer = forwardRef<StagePreviewHandle, StagePreviewPla
               if (!triggeredSfxRef.current.has(key) && nextT >= evT && prevT <= evT + 0.15) {
                 triggeredSfxRef.current.add(key);
                 if (audioCtxRef.current) {
-                  scheduleSfxOnContext(audioCtxRef.current, audioCtxRef.current.destination, ev.type, audioCtxRef.current.currentTime, 0.22);
+                  scheduleSfxOnContext(
+                    audioCtxRef.current,
+                    audioCtxRef.current.destination,
+                    ev.type,
+                    audioCtxRef.current.currentTime,
+                    0.22
+                  );
                 }
               }
             }
           }
+          liveBgmRef.current?.setDucked(isVoiceActiveNow);
         }
 
         rafId = requestAnimationFrame(step);
       };
 
       rafId = requestAnimationFrame(step);
-      return () => cancelAnimationFrame(rafId);
-    }, [playing, muted, totalDur, storyboard, voiceClips, ttsProvider, seekIframe, stopAllAudio]);
+      return () => {
+        cancelAnimationFrame(rafId);
+        if (liveBgmRef.current) {
+          liveBgmRef.current.stop();
+          liveBgmRef.current = null;
+        }
+      };
+    }, [playing, muted, bgmEnabled, totalDur, storyboard, voiceClips, ttsProvider, seekIframe, stopAllAudio]);
 
     const togglePlay = () => {
       if (playing) {
@@ -260,66 +404,54 @@ export const StagePreviewPlayer = forwardRef<StagePreviewHandle, StagePreviewPla
       seekIframe(val);
     };
 
+    const handleToggleFullscreen = async () => {
+      if (!theaterContainerRef.current) return;
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen();
+        } else {
+          await theaterContainerRef.current.requestFullscreen();
+        }
+      } catch {
+        // ignore unsupported fullscreen
+      }
+    };
+
+    const cycleCaptionStyle = () => {
+      const idx = CAPTION_STYLES.indexOf(captionStyle);
+      const next = CAPTION_STYLES[(idx + 1) % CAPTION_STYLES.length];
+      onCaptionStyleChange(next);
+    };
+
     const runInBrowserReadcheck = () => {
-      const win = iframeRef.current?.contentWindow as (Window & {
-        __EXPLAINER_READCHECK__?: (t: number) => {
-          textCount: number;
-          outOfBounds: Array<{ text: string }>;
-          overlaps: Array<{ a: string; b: string; iou: number }>;
-        };
-      }) | null;
-
-      if (!win || typeof win.__EXPLAINER_READCHECK__ !== "function") {
-        setQaResult({
-          passed: false,
-          checkedFrames: 0,
-          issueCount: 1,
-          issues: ["스테이지가 아직 로드되지 않았습니다."],
-        });
-        return;
-      }
-
       setPlaying(false);
-      const issues: string[] = [];
-      let checked = 0;
-      for (const beat of storyboard.beats) {
-        const sampleT = Number(((beat.startSec + beat.endSec) / 2).toFixed(2));
-        const res = win.__EXPLAINER_READCHECK__(sampleT);
-        checked++;
-        for (const oob of res.outOfBounds || []) {
-          issues.push(`[${beat.chapterTitle}] 화면 이탈: "${oob.text}"`);
-        }
-        for (const ov of res.overlaps || []) {
-          issues.push(`[${beat.chapterTitle}] 텍스트 겹침(${Math.round(ov.iou * 100)}%): "${ov.a}" ↔ "${ov.b}"`);
-        }
-      }
-      seekIframe(timeRef.current);
-      setQaResult({
-        passed: issues.length === 0,
-        checkedFrames: checked,
-        issueCount: issues.length,
-        issues,
-      });
+      setQaResult(runReadcheckInternal());
     };
 
     const activeBeat =
-      storyboard.beats.find((b, idx) => currentTime >= b.startSec && (currentTime < b.endSec || idx === storyboard.beats.length - 1)) ||
-      storyboard.beats[0];
+      storyboard.beats.find(
+        (b, idx) => currentTime >= b.startSec && (currentTime < b.endSec || idx === storyboard.beats.length - 1)
+      ) || storyboard.beats[0];
 
     return (
-      <div className="flex h-full flex-col">
+      <div ref={theaterContainerRef} className="flex h-full flex-col bg-[#07090D]">
         {/* Top Stage Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/90 bg-[#0E1118] px-4 py-2.5">
-          <div className="flex items-center gap-2 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/90 bg-[#0E1118] px-4 py-2">
+          <div className="flex min-w-0 items-center gap-2">
             <span className="truncate text-xs font-bold text-zinc-200">{storyboard.title}</span>
             {activeBeat && (
               <span className="hidden rounded-md bg-zinc-800/90 px-2 py-0.5 text-[11px] font-medium text-sky-300 sm:inline-block">
                 {activeBeat.chapterTitle}
               </span>
             )}
+            {skinLabel && (
+              <span className="hidden items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/90 px-2 py-0.5 text-[10px] font-semibold text-zinc-400 xl:inline-flex">
+                <Sparkles className="h-2.5 w-2.5 text-amber-400" /> {skinLabel}
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {/* Aspect switcher */}
             <div className="inline-flex rounded-lg border border-zinc-800 bg-[#090B10] p-0.5">
               <button
@@ -345,7 +477,7 @@ export const StagePreviewPlayer = forwardRef<StagePreviewHandle, StagePreviewPla
             <button
               type="button"
               onClick={onToggleCaptions}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
                 showCaptions
                   ? "border-sky-500/40 bg-sky-500/12 text-sky-300"
                   : "border-zinc-800 bg-[#090B10] text-zinc-400 hover:text-zinc-200"
@@ -355,16 +487,47 @@ export const StagePreviewPlayer = forwardRef<StagePreviewHandle, StagePreviewPla
               <Subtitles className="h-3.5 w-3.5" /> 자막
             </button>
 
+            {showCaptions && (
+              <button
+                type="button"
+                onClick={cycleCaptionStyle}
+                className="hidden rounded-lg border border-zinc-800 bg-[#090B10] px-2 py-1 text-[10.5px] font-medium text-zinc-300 hover:border-zinc-600 sm:inline-flex"
+                title="자막 스타일 변경 (클릭하여 순환)"
+              >
+                {CAPTION_STYLE_LABELS_KO[captionStyle]}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={runInBrowserReadcheck}
-              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-[#090B10] px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-300"
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-[#090B10] px-2 py-1 text-[11px] font-semibold text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-300"
               title="ExplainerStage 텍스트 겹침·안전 영역 자동 검사"
             >
-              <ShieldCheck className="h-3.5 w-3.5" /> Readcheck QA
+              <ShieldCheck className="h-3.5 w-3.5" /> Readcheck
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleFullscreen}
+              className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-[#090B10] px-2 py-1 text-[11px] font-semibold text-zinc-300 hover:border-sky-500/50 hover:text-sky-300"
+              title="교실 발표용 전체화면 (Space: 재생/정지, ←/→: 탐색)"
+            >
+              {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              <span className="hidden md:inline">{isFullscreen ? "창 모드" : "수업 발표"}</span>
             </button>
           </div>
         </div>
+
+        {/* Stage Runtime Error Banner (helpful for Track B) */}
+        {stageErrors.length > 0 && (
+          <div className="flex items-center justify-between gap-2 border-b border-rose-500/35 bg-rose-500/12 px-4 py-1.5 text-xs text-rose-200">
+            <span className="truncate">
+              <AlertTriangle className="mr-1.5 inline h-3.5 w-3.5 text-rose-400" />
+              스테이지 런타임 오류 {stageErrors.length}건 감지: {stageErrors[stageErrors.length - 1]}
+            </span>
+          </div>
+        )}
 
         {/* QA Banner if run */}
         {qaResult && (
@@ -383,7 +546,7 @@ export const StagePreviewPlayer = forwardRef<StagePreviewHandle, StagePreviewPla
               )}
               <span>
                 {qaResult.passed
-                  ? `Readcheck QA 통과 (${qaResult.checkedFrames}개 장면 샘플 검사 · 화면 이탈 0건 · 텍스트 겹침 0건)`
+                  ? `Readcheck QA 통과 (${qaResult.checkedFrames}개 장면 검사 · 화면 이탈 0건 · 텍스트 겹침 0건)`
                   : `Readcheck 경고 ${qaResult.issueCount}건: ${qaResult.issues[0]}`}
               </span>
             </div>
@@ -398,12 +561,12 @@ export const StagePreviewPlayer = forwardRef<StagePreviewHandle, StagePreviewPla
         )}
 
         {/* Theater Stage Area */}
-        <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-[#07090D] p-4 sm:p-6">
+        <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-[#07090D] p-3 sm:p-5">
           <div
             className={`relative overflow-hidden rounded-xl border border-zinc-800 bg-black shadow-2xl transition-all duration-200 ${
               aspect === "16:9"
-                ? "aspect-video w-full max-w-[1040px] max-h-full"
-                : "aspect-[9/16] h-full max-h-[680px]"
+                ? "aspect-video w-full max-w-[1100px] max-h-full"
+                : "aspect-[9/16] h-full max-h-[700px]"
             }`}
           >
             <iframe
@@ -422,9 +585,9 @@ export const StagePreviewPlayer = forwardRef<StagePreviewHandle, StagePreviewPla
         </div>
 
         {/* Transport & Timeline Controls */}
-        <div className="border-t border-zinc-800/90 bg-[#0E1118] px-4 py-3">
+        <div className="border-t border-zinc-800/90 bg-[#0E1118] px-4 py-2.5">
           {/* Chapter timeline bar */}
-          <div className="mb-2.5 flex items-center gap-1">
+          <div className="mb-2 flex items-center gap-1">
             {storyboard.beats.map((b) => {
               const widthPct = ((b.endSec - b.startSec) / totalDur) * 100;
               const isActive = activeBeat?.id === b.id;
@@ -447,14 +610,19 @@ export const StagePreviewPlayer = forwardRef<StagePreviewHandle, StagePreviewPla
             })}
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={togglePlay}
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500 text-slate-950 transition hover:bg-sky-400"
               aria-label={playing ? "일시정지" : "재생"}
+              title="재생/일시정지 (Space)"
             >
-              {playing ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 translate-x-0.5 fill-current" />}
+              {playing ? (
+                <Pause className="h-4 w-4 fill-current" />
+              ) : (
+                <Play className="h-4 w-4 translate-x-0.5 fill-current" />
+              )}
             </button>
 
             <button
@@ -480,6 +648,19 @@ export const StagePreviewPlayer = forwardRef<StagePreviewHandle, StagePreviewPla
             <span className="font-mono-code shrink-0 text-xs text-zinc-400">
               {formatTime(currentTime)} <span className="text-zinc-600">/</span> {formatTime(totalDur)}
             </span>
+
+            <button
+              type="button"
+              onClick={() => setBgmEnabled((v) => !v)}
+              className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-[10.5px] font-semibold transition ${
+                bgmEnabled
+                  ? "border-sky-500/40 bg-sky-500/12 text-sky-300"
+                  : "border-zinc-800 text-zinc-500 hover:text-zinc-300"
+              }`}
+              title="라이브 프리뷰 배경음악(BGM) 켜기/끄기"
+            >
+              <Music className="h-3 w-3" /> BGM
+            </button>
 
             <button
               type="button"
