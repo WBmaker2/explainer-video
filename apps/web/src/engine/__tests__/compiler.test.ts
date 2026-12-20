@@ -19,6 +19,7 @@ import { generateSrtFromStoryboard } from "../geminiTts";
 import { computeVoiceDuckWindows } from "../webAudioSynth";
 import { buildLessonGuideMarkdown, buildYoutubeChaptersText } from "../browserExporter";
 import { buildPrintableWorksheetHtml } from "../worksheetGenerator";
+import { buildWorksheetHwpxBytes } from "../hwpxWorksheetGenerator";
 import { extractTextFromOfficeOrHwpxBytes, parseGitHubRepoSlug, prepareDocumentSource } from "../sourceIngest";
 import { exportProjectToJsonString, parsePortableProjectJson } from "../projectStore";
 
@@ -225,5 +226,16 @@ describe("Explainer Studio Core Engine (Edu Edition)", () => {
     expect(html).toContain("핵심 용어 빈칸 채우기");
     expect(html).toContain("교사용 정답 및 수업 가이드");
     expect(html).toContain("포도당과 산소");
+  });
+
+  it("generates a valid KS X 6101 HWPX worksheet that round-trips cleanly through the HWPX parser", () => {
+    const hwpxBytes = buildWorksheetHwpxBytes(SAMPLE_STORYBOARDS.photosynthesis);
+    expect(hwpxBytes.byteLength).toBeGreaterThan(2000);
+    const extracted = extractTextFromOfficeOrHwpxBytes(hwpxBytes, "photosynthesis-worksheet.hwpx");
+    expect(extracted).toContain("광합성: 식물은 어떻게 햇빛으로 밥을 만들까?");
+    expect(extracted).toContain("오늘의 학습 목표");
+    expect(extracted).toContain("핵심 개념 용어 빈칸 채우기");
+    expect(extracted).toContain("교사용 정답 및 수업 가이드");
+    expect(extracted).toContain("포도당과 산소");
   });
 });

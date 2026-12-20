@@ -4,6 +4,7 @@ import type { ExplainerStoryboard } from "./sceneSchema";
 import { generateSrtFromStoryboard, type BeatAudioClip } from "./geminiTts";
 import { audioBufferToWavBlob, renderMixedAudioTrack } from "./webAudioSynth";
 import { buildPrintableWorksheetHtml } from "./worksheetGenerator";
+import { buildWorksheetHwpxBytes } from "./hwpxWorksheetGenerator";
 
 export interface BrowserExportProgress {
   phase: "preparing" | "audio" | "encoding" | "muxing" | "done";
@@ -468,6 +469,7 @@ export async function exportLessonPackZip(params: {
     [`${params.baseName}.srt`]: strToU8(srtText),
     [`${params.baseName}-lesson-guide.md`]: strToU8(lessonGuideMd),
     [`${params.baseName}-worksheet-a4.html`]: strToU8(worksheetHtml),
+    [`${params.baseName}-worksheet-a4.hwpx`]: buildWorksheetHwpxBytes(params.storyboard),
     [`${params.baseName}-chapters.txt`]: strToU8(chaptersTxt),
     [`${params.baseName}-interactive.html`]: strToU8(params.compiledHtml),
   };
@@ -557,6 +559,7 @@ export async function exportDualAspectLessonPackZip(params: {
       [`${params.baseName}.srt`]: strToU8(generateSrtFromStoryboard(params.storyboard)),
       [`${params.baseName}-lesson-guide.md`]: strToU8(buildLessonGuideMarkdown(params.storyboard)),
       [`${params.baseName}-worksheet-a4.html`]: strToU8(buildPrintableWorksheetHtml(params.storyboard)),
+      [`${params.baseName}-worksheet-a4.hwpx`]: buildWorksheetHwpxBytes(params.storyboard),
       [`${params.baseName}-chapters.txt`]: strToU8(buildYoutubeChaptersText(params.storyboard)),
       [`${params.baseName}-interactive.html`]: strToU8(params.compiledHtml),
     };

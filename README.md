@@ -12,7 +12,7 @@
   - 기본 9종 + 교육 확장 9종: **수업 형성평가 퀴즈(`quiz-check`)**, **공식·반응식 해부(`formula-breakdown`)**, **세계 지도·경로(`world-map-route`)**, **구성비 도넛 차트(`donut-breakdown`)**, **코드·알고리즘 창(`code-terminal-diff`)**, **캐릭터 Q&A 대화(`character-dialogue`)**, **수학·물리 함수 그래프(`math-function-graph`)**, **순환 사이클(`process-cycle`)**, **벤 다이어그램(`venn-compare`)**
 - **교실 인터랙티브 발표 도구**: 실시간 판서(펜 `P` · 형광펜 `H` · 레이저 `L` · 지우기 `C`), **수업 퀴즈 자동 일시정지 & 수동 정답 공개**, 재생 배속(`0.75x~1.5x`), 교사 직접 마이크 녹음(48kHz WAV · 비용 ₩0), 2인 대화형 Multi-Speaker TTS
 - **한국 학교 자료 원클릭 연동**: 추가 서버 없이 브라우저 로컬에서 **`.hwpx`(아래한글) · `.pptx` · `.docx` · `.md` · `.txt` · 공개 GitHub 레포** 직접 분석
-- **A4 인쇄용 학습지 & 학생 자습 패키지**: 2페이지 A4 학습지(학생 활동지 + 교사용 정답지) 인쇄/PDF, 학생 자습용 인터랙티브 퀴즈 HTML, `16:9 + 9:16` 듀얼 비율 ZIP 패키지
+- **A4 인쇄용 학습지 (HTML/PDF · 아래한글 `.hwpx`) & 학생 자습 패키지**: 2페이지 A4 학습지(학생 활동지 + 교사용 정답지) HTML 인쇄/PDF 및 **표준 `.hwpx` 즉시 다운로드**, 학생 자습용 인터랙티브 퀴즈 HTML, `16:9 + 9:16` 듀얼 비율 ZIP 패키지
 - **132종 스타일 × 6대 촉각 비주얼 스킨**: `editorial-paper`, `sketch-whiteboard`, `liquid-glass`, `noir-dossier`, `cyber-terminal`, `cosmos-3d` 자동 매핑 (`cinema-fx`, `sketch-fx`, `primitives` 연동)
 - **무깜빡(Flicker-Free) 실시간 풀 편집기**: 모든 아키타입 데이터(`items`, `curvePoints`, `quizOptions`, `formulaExpression`, `mapPoints`, `codeLines`, SFX, BGM, 사용자 이미지)를 즉시 편집하고 `postMessage`로 0ms 반영
 - **AI 공동 연출 & 자율 치유**:

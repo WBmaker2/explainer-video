@@ -22,6 +22,7 @@ import type { BeatAudioClip } from "../engine/geminiTts";
 import { generateSrtFromStoryboard } from "../engine/geminiTts";
 import { audioBufferToWavBlob, renderMixedAudioTrack } from "../engine/webAudioSynth";
 import { openPrintableWorksheetWindow } from "../engine/worksheetGenerator";
+import { buildWorksheetHwpxBlob } from "../engine/hwpxWorksheetGenerator";
 import {
   buildLessonGuideMarkdown,
   buildYoutubeChaptersText,
@@ -239,6 +240,11 @@ export function ExportModal({
     triggerFileDownload(new Blob([md], { type: "text/markdown;charset=utf-8" }), `${baseName}-lesson-guide.md`);
   };
 
+  const handleDownloadHwpxWorksheet = () => {
+    const hwpxBlob = buildWorksheetHwpxBlob(storyboard);
+    triggerFileDownload(hwpxBlob, `${baseName}-worksheet-a4.hwpx`);
+  };
+
   const handleCopyChapters = async () => {
     const text = buildYoutubeChaptersText(storyboard);
     try {
@@ -335,28 +341,39 @@ export function ExportModal({
 
           {/* Primary Export Cards */}
           <div className="space-y-2">
-            {/* A4 Printable Classroom Worksheet */}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => openPrintableWorksheetWindow(storyboard)}
-              className="flex w-full items-center justify-between rounded-xl border border-emerald-500/45 bg-emerald-500/12 px-4 py-3 text-left transition hover:bg-emerald-500/20 disabled:opacity-50"
-            >
-              <div className="flex items-center gap-3">
-                <Printer className="h-5 w-5 text-emerald-300" />
-                <div>
-                  <div className="flex items-center gap-2 text-sm font-bold text-zinc-100">
-                    A4 교실 학습지 인쇄 / PDF 저장
-                    <span className="rounded-full bg-emerald-500/25 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
-                      학생용 + 정답지 2P
+            {/* A4 Printable Classroom Worksheet (HTML Print/PDF + Hangul HWPX) */}
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => openPrintableWorksheetWindow(storyboard)}
+                className="flex items-center gap-2.5 rounded-xl border border-emerald-500/45 bg-emerald-500/12 px-3.5 py-3 text-left transition hover:bg-emerald-500/20 disabled:opacity-50"
+              >
+                <Printer className="h-5 w-5 shrink-0 text-emerald-300" />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-zinc-100">A4 학습지 인쇄 / PDF</div>
+                  <div className="truncate text-[10.5px] text-zinc-300/90">학생용 + 교사 정답지 2P</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleDownloadHwpxWorksheet}
+                className="flex items-center gap-2.5 rounded-xl border border-teal-500/45 bg-teal-500/12 px-3.5 py-3 text-left transition hover:bg-teal-500/20 disabled:opacity-50"
+              >
+                <FileText className="h-5 w-5 shrink-0 text-teal-300" />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-100">
+                    한글 학습지 (.hwpx)
+                    <span className="rounded bg-teal-500/25 px-1.5 py-0.5 text-[9.5px] font-bold text-teal-200">
+                      아래한글
                     </span>
                   </div>
-                  <div className="text-xs text-zinc-300/90">
-                    학습 목표 체크박스 · 핵심 용어 빈칸 채우기 · 정리 노트 · 형성평가 퀴즈 + 교사용 정답지
-                  </div>
+                  <div className="truncate text-[10.5px] text-zinc-300/90">표·빈칸·정답지 2P 바로 편집</div>
                 </div>
-              </div>
-            </button>
+              </button>
+            </div>
 
             {/* All-in-one Lesson Pack ZIP */}
             <button
@@ -375,7 +392,7 @@ export function ExportModal({
                     </span>
                   </div>
                   <div className="text-xs text-zinc-300/90">
-                    MP4 + A4 학습지 + 자습 HTML(퀴즈 내장) + 썸네일 PNG + SRT + 교안 MD + WAV
+                    MP4 + A4 학습지(HTML·HWPX) + 자습 HTML + 썸네일 PNG + SRT + 교안 MD + WAV
                   </div>
                 </div>
               </div>
