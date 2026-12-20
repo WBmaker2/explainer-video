@@ -1,6 +1,11 @@
 import { useState } from "react";
-import { BookOpen, Github, Upload, X, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
-import { ingestGitHubRepo, prepareDocumentSource, type IngestedSource } from "../engine/sourceIngest";
+import { BookOpen, Github, Upload, X, Loader2, CheckCircle2, AlertCircle, FileSpreadsheet } from "lucide-react";
+import {
+  ingestGitHubRepo,
+  ingestUploadedClassroomFile,
+  prepareDocumentSource,
+  type IngestedSource,
+} from "../engine/sourceIngest";
 
 interface SourceIngestModalProps {
   open: boolean;
@@ -13,22 +18,37 @@ export function SourceIngestModal({ open, onClose, onApplySource }: SourceIngest
   const [docTitle, setDocTitle] = useState("");
   const [docText, setDocText] = useState("");
   const [repoInput, setRepoInput] = useState("");
+  const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!open) return null;
 
+  const processFile = async (file: File) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const src = await ingestUploadedClassroomFile(file);
+      onApplySource(src);
+      onClose();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    try {
-      const text = await file.text();
-      setDocTitle(file.name.replace(/\.(md|txt|markdown)$/i, ""));
-      setDocText(text);
-      setError(null);
-    } catch {
-      setError("텍스트/마크다운 파일을 읽는 중 오류가 발생했습니다.");
-    }
+    await processFile(file);
+  };
+
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) await processFile(file);
   };
 
   const handleConfirmDocument = () => {
@@ -61,9 +81,9 @@ export function SourceIngestModal({ open, onClose, onApplySource }: SourceIngest
       <div className="w-full max-w-xl rounded-2xl border border-zinc-800 bg-[#12151E] shadow-2xl">
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
           <div>
-            <h2 className="text-base font-bold text-zinc-100">수업 자료 · 문서 · GitHub 연동</h2>
+            <h2 className="text-base font-bold text-zinc-100">수업 자료 · HWPX/PPTX/DOCX · GitHub 연동</h2>
             <p className="text-xs text-zinc-400">
-              교과서 본문, 강의 노트, 마크다운 파일 또는 공개 GitHub 레포를 AI 연출 근거 자료로 첨부합니다.
+              한글(.hwpx), 파워포인트(.pptx), 워드(.docx), 교과서 노트, 공개 GitHub 레포를 서버 전송 없이 로컬 분석합니다.
             </p>
           </div>
           <button
@@ -87,7 +107,7 @@ export function SourceIngestModal({ open, onClose, onApplySource }: SourceIngest
               tab === "document" ? "bg-sky-500 text-slate-950" : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            <BookOpen className="h-3.5 w-3.5" /> 교과서·강의노트·문서
+            <BookOpen className="h-3.5 w-3.5" /> HWPX · PPTX · DOCX · 텍스트
           </button>
           <button
             type="button"
@@ -106,21 +126,54 @@ export function SourceIngestModal({ open, onClose, onApplySource }: SourceIngest
         <div className="space-y-4 p-5">
           {tab === "document" ? (
             <>
-              <div className="flex items-center justify-between gap-2">
-                <input
-                  type="text"
-                  value={docTitle}
-                  onChange={(e) => setDocTitle(e.target.value)}
-                  placeholder="자료 제목 (예: 중2 과학 4단원 광합성과 호흡)"
-                  className="flex-1 rounded-xl border border-zinc-700 bg-[#090B10] px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-sky-500 focus:outline-none"
-                />
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800/80 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-700">
-                  <Upload className="h-3.5 w-3.5" /> .txt / .md 불러오기
-                  <input type="file" accept=".txt,.md,.markdown" onChange={handleFileUpload} className="hidden" />
+              {/* Drag & Drop Office / HWPX Zone */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={handleDrop}
+                className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-4 text-center transition ${
+                  dragging
+                    ? "border-sky-400 bg-sky-500/15"
+                    : "border-zinc-700 bg-[#0A0C12] hover:border-zinc-600"
+                }`}
+              >
+                <FileSpreadsheet className="mb-1.5 h-6 w-6 text-sky-400" />
+                <div className="text-xs font-bold text-zinc-200">
+                  수업 파일 드래그 앤 드롭 (`.hwpx` · `.pptx` · `.docx` · `.md` · `.txt`)
+                </div>
+                <p className="mt-0.5 text-[11px] text-zinc-500">
+                  100% 브라우저 로컬 XML 파싱 — 한글 지도안·PPT 슬라이드 텍스트 즉시 추출
+                </p>
+                <label className="mt-2.5 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-zinc-700">
+                  {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                  파일 선택하기
+                  <input
+                    type="file"
+                    accept=".hwpx,.pptx,.docx,.txt,.md,.markdown"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
                 </label>
               </div>
+
+              <div className="relative flex items-center py-0.5">
+                <div className="flex-grow border-t border-zinc-800" />
+                <span className="mx-3 shrink-0 text-[10.5px] font-semibold text-zinc-500">또는 직접 붙여넣기</span>
+                <div className="flex-grow border-t border-zinc-800" />
+              </div>
+
+              <input
+                type="text"
+                value={docTitle}
+                onChange={(e) => setDocTitle(e.target.value)}
+                placeholder="자료 제목 (예: 중2 과학 4단원 광합성과 호흡)"
+                className="w-full rounded-xl border border-zinc-700 bg-[#090B10] px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-sky-500 focus:outline-none"
+              />
               <textarea
-                rows={8}
+                rows={5}
                 value={docText}
                 onChange={(e) => setDocText(e.target.value)}
                 placeholder="교과서 단원 요약, 수업 교안, 블로그 글, 논문 초록 등을 붙여넣으면 AI가 핵심 개념·수치·오개념·퀴즈를 정확히 추출해 영상을 설계합니다."
@@ -139,7 +192,7 @@ export function SourceIngestModal({ open, onClose, onApplySource }: SourceIngest
                   onClick={handleConfirmDocument}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-sky-400"
                 >
-                  <CheckCircle2 className="h-3.5 w-3.5" /> 수업 자료 첨부하기
+                  <CheckCircle2 className="h-3.5 w-3.5" /> 텍스트 첨부하기
                 </button>
               </div>
             </>

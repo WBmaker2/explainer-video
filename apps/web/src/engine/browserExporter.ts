@@ -3,6 +3,7 @@ import { strToU8, zipSync } from "fflate";
 import type { ExplainerStoryboard } from "./sceneSchema";
 import { generateSrtFromStoryboard, type BeatAudioClip } from "./geminiTts";
 import { audioBufferToWavBlob, renderMixedAudioTrack } from "./webAudioSynth";
+import { buildPrintableWorksheetHtml } from "./worksheetGenerator";
 
 export interface BrowserExportProgress {
   phase: "preparing" | "audio" | "encoding" | "muxing" | "done";
@@ -440,6 +441,7 @@ export async function exportLessonPackZip(params: {
   const posterBlob = await captureStagePosterPng(params.iframe, Math.min(2.0, params.storyboard.totalDurationSec * 0.12));
   const srtText = generateSrtFromStoryboard(params.storyboard);
   const lessonGuideMd = buildLessonGuideMarkdown(params.storyboard);
+  const worksheetHtml = buildPrintableWorksheetHtml(params.storyboard);
   const chaptersTxt = buildYoutubeChaptersText(params.storyboard);
 
   const [videoBytes, posterBytes] = await Promise.all([
@@ -465,6 +467,7 @@ export async function exportLessonPackZip(params: {
     [`${params.baseName}-thumbnail.png`]: posterBytes,
     [`${params.baseName}.srt`]: strToU8(srtText),
     [`${params.baseName}-lesson-guide.md`]: strToU8(lessonGuideMd),
+    [`${params.baseName}-worksheet-a4.html`]: strToU8(worksheetHtml),
     [`${params.baseName}-chapters.txt`]: strToU8(chaptersTxt),
     [`${params.baseName}-interactive.html`]: strToU8(params.compiledHtml),
   };
@@ -478,6 +481,94 @@ export async function exportLessonPackZip(params: {
   zipCopy.set(zipped);
   params.onProgress?.({ phase: "done", percent: 100, message: "수업 패키지 ZIP 생성 완료!" });
   return new Blob([zipCopy], { type: "application/zip" });
+}
+
+/**
+ * Exports BOTH 16:9 (classroom projector) AND 9:16 (review Shorts) MP4 videos together
+ * with A4 worksheet, SRT, thumbnail, lesson guide, and standalone self-study HTML in one ZIP!
+ */
+export async function exportDualAspectLessonPackZip(params: {
+  iframe: HTMLIFrameElement;
+  storyboard: ExplainerStoryboard;
+  compiledHtml: string;
+  voiceClips: Record<string, BeatAudioClip>;
+  baseName: string;
+  fps?: number;
+  includeAudio?: boolean;
+  signal?: AbortSignal;
+  onProgress?: (p: BrowserExportProgress) => void;
+}): Promise<Blob> {
+  const win = params.iframe.contentWindow as (Window & {
+    STAGE?: { setAspect?: (a: "16:9" | "9:16") => void; aspect?: "16:9" | "9:16" };
+  }) | null;
+  const origAspect = win?.STAGE?.aspect || params.storyboard.aspect;
+
+  const setStageAspect = async (aspect: "16:9" | "9:16") => {
+    win?.STAGE?.setAspect?.(aspect);
+    await new Promise((r) => setTimeout(r, 120));
+  };
+
+  try {
+    await setStageAspect("16:9");
+    const vid16 = await exportVideoInBrowser({
+      iframe: params.iframe,
+      storyboard: { ...params.storyboard, aspect: "16:9" },
+      voiceClips: params.voiceClips,
+      fps: params.fps || 30,
+      includeAudio: params.includeAudio !== false,
+      signal: params.signal,
+      onProgress: (p) =>
+        params.onProgress?.({
+          ...p,
+          percent: Math.round(p.percent * 0.44),
+          message: `[16:9 가로] ${p.message}`,
+        }),
+    });
+
+    const posterBlob = await captureStagePosterPng(params.iframe, Math.min(2.0, params.storyboard.totalDurationSec * 0.12));
+
+    await setStageAspect("9:16");
+    const vid9 = await exportVideoInBrowser({
+      iframe: params.iframe,
+      storyboard: { ...params.storyboard, aspect: "9:16" },
+      voiceClips: params.voiceClips,
+      fps: params.fps || 30,
+      includeAudio: params.includeAudio !== false,
+      signal: params.signal,
+      onProgress: (p) =>
+        params.onProgress?.({
+          ...p,
+          percent: 44 + Math.round(p.percent * 0.44),
+          message: `[9:16 세로] ${p.message}`,
+        }),
+    });
+
+    params.onProgress?.({ phase: "muxing", percent: 92, message: "듀얼 비율 수업 패키지 ZIP 압축 중..." });
+    const [b16, b9, bPoster] = await Promise.all([
+      vid16.blob.arrayBuffer().then((b) => new Uint8Array(b)),
+      vid9.blob.arrayBuffer().then((b) => new Uint8Array(b)),
+      posterBlob.arrayBuffer().then((b) => new Uint8Array(b)),
+    ]);
+
+    const files: Record<string, Uint8Array> = {
+      [`${params.baseName}-16x9.${vid16.ext}`]: b16,
+      [`${params.baseName}-9x16.${vid9.ext}`]: b9,
+      [`${params.baseName}-thumbnail.png`]: bPoster,
+      [`${params.baseName}.srt`]: strToU8(generateSrtFromStoryboard(params.storyboard)),
+      [`${params.baseName}-lesson-guide.md`]: strToU8(buildLessonGuideMarkdown(params.storyboard)),
+      [`${params.baseName}-worksheet-a4.html`]: strToU8(buildPrintableWorksheetHtml(params.storyboard)),
+      [`${params.baseName}-chapters.txt`]: strToU8(buildYoutubeChaptersText(params.storyboard)),
+      [`${params.baseName}-interactive.html`]: strToU8(params.compiledHtml),
+    };
+
+    const zipped = zipSync(files, { level: 0 });
+    const zipCopy = new Uint8Array(zipped.byteLength);
+    zipCopy.set(zipped);
+    params.onProgress?.({ phase: "done", percent: 100, message: "16:9 + 9:16 듀얼 수업 패키지 완성!" });
+    return new Blob([zipCopy], { type: "application/zip" });
+  } finally {
+    await setStageAspect(origAspect);
+  }
 }
 
 async function exportWithMediaRecorderFallback(

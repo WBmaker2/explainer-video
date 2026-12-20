@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import {
   Sparkles,
   KeyRound,
@@ -66,12 +66,21 @@ import {
 import { triggerFileDownload } from "./engine/browserExporter";
 import type { IngestedSource } from "./engine/sourceIngest";
 import { ApiKeyModal, type StudioSettings } from "./components/ApiKeyModal";
-import { StyleGalleryModal } from "./components/StyleGalleryModal";
 import { StagePreviewPlayer, type StagePreviewHandle } from "./components/StagePreviewPlayer";
 import { StoryboardEditor } from "./components/StoryboardEditor";
-import { ExportModal } from "./components/ExportModal";
-import { SourceIngestModal } from "./components/SourceIngestModal";
-import { ProjectDrawerModal } from "./components/ProjectDrawerModal";
+
+const StyleGalleryModal = lazy(() =>
+  import("./components/StyleGalleryModal").then((m) => ({ default: m.StyleGalleryModal }))
+);
+const ExportModal = lazy(() =>
+  import("./components/ExportModal").then((m) => ({ default: m.ExportModal }))
+);
+const SourceIngestModal = lazy(() =>
+  import("./components/SourceIngestModal").then((m) => ({ default: m.SourceIngestModal }))
+);
+const ProjectDrawerModal = lazy(() =>
+  import("./components/ProjectDrawerModal").then((m) => ({ default: m.ProjectDrawerModal }))
+);
 
 const STORAGE_KEY = "explainer_studio_settings_v2";
 const CATALOG = stylesCatalogRaw as StylesCatalog;
@@ -115,6 +124,7 @@ export function App() {
   const [subject, setSubject] = useState<string>("과학·물리·생명");
   const [audience, setAudience] = useState("중학생 · 교과 핵심 원리와 생활 예시 중심");
   const [includeQuiz, setIncludeQuiz] = useState(true);
+  const [dialogueMode, setDialogueMode] = useState(true);
   const [durationSec, setDurationSec] = useState(32);
   const [lang, setLang] = useState<"ko" | "en" | "ja">("ko");
   const [aspect, setAspect] = useState<"16:9" | "9:16">("16:9");
@@ -443,6 +453,7 @@ export function App() {
         subject,
         gradeLevel,
         includeQuiz,
+        dialogueMode,
         sourceContext: attachedSource?.contextText,
         model: settings.model,
         thinkingLevel: settings.thinkingLevel,
@@ -513,6 +524,16 @@ export function App() {
       generateAbortRef.current = null;
       setGenerating(false);
     }
+  };
+
+  const handleRecordBeatAudio = (beat: SceneBeat, clip: BeatAudioClip) => {
+    if (voiceClips[beat.id]) URL.revokeObjectURL(voiceClips[beat.id].blobUrl);
+    const nextClips = { ...voiceClips, [beat.id]: clip };
+    setVoiceClips(nextClips);
+    const durations: Record<string, number> = {};
+    for (const [id, c] of Object.entries(nextClips)) durations[id] = c.durationSec;
+    commitStoryboard(alignStoryboardToAudioDurations(storyboard, durations, 0.45));
+    setStatusMessage(`"${beat.chapterTitle}" 교사 육성 녹음(${clip.durationSec.toFixed(1)}초) 저장 및 타임라인 정렬 완료!`);
   };
 
   const handleRegenerateBeatAudio = async (beat: SceneBeat) => {
@@ -787,7 +808,7 @@ export function App() {
               </span>
             </div>
             <p className="hidden text-[11px] text-zinc-500 xl:block">
-              132 스타일 · 6대 스킨 · 14종 교육 아키타입 · 코드 기반 수업 설명 영상 스튜디오
+              132 스타일 · 6대 스킨 · 18종 교육 아키타입 · HWPX/PPTX · 판서 · A4 학습지 통합 스튜디오
             </p>
           </div>
         </div>
@@ -884,18 +905,19 @@ export function App() {
                 <div className="flex gap-1.5 text-[10.5px]">
                   <button
                     type="button"
-                    onClick={() => loadSampleDemo("photosynthesis")}
-                    className="font-semibold text-emerald-400 hover:underline"
+                    onClick={() => loadSampleDemo("classroomV2")}
+                    className="font-bold text-amber-300 hover:underline"
+                    title="캐릭터 Q&A · 수학 그래프 · 순환도 · 벤 다이어그램 · 퀴즈 쇼케이스"
                   >
-                    광합성
+                    교실v2
                   </button>
                   <span className="text-zinc-700">·</span>
                   <button
                     type="button"
-                    onClick={() => loadSampleDemo("quantum")}
-                    className="font-medium text-sky-400 hover:underline"
+                    onClick={() => loadSampleDemo("photosynthesis")}
+                    className="font-semibold text-emerald-400 hover:underline"
                   >
-                    양자
+                    광합성
                   </button>
                   <span className="text-zinc-700">·</span>
                   <button
@@ -908,10 +930,10 @@ export function App() {
                   <span className="text-zinc-700">·</span>
                   <button
                     type="button"
-                    onClick={() => loadSampleDemo("compound")}
+                    onClick={() => loadSampleDemo("quantum")}
                     className="font-medium text-sky-400 hover:underline"
                   >
-                    복리
+                    양자
                   </button>
                 </div>
               </div>
@@ -931,7 +953,7 @@ export function App() {
                   className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-zinc-700/90 bg-[#131722] px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 transition hover:border-sky-500/50 hover:text-sky-200"
                 >
                   <BookOpen className="h-3.5 w-3.5 text-sky-400" />
-                  {attachedSource ? "첨부 자료 변경" : "교과서 · 노트 · GitHub 자료 첨부"}
+                  {attachedSource ? "첨부 자료 변경" : "HWPX · PPTX · DOCX · GitHub 첨부"}
                 </button>
               </div>
 
@@ -977,17 +999,28 @@ export function App() {
 
             {/* Education Grade & Subject Presets */}
             <div className="space-y-2 rounded-xl border border-zinc-800/90 bg-[#0A0C12] p-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-emerald-300">수업 대상 · 교과 맞춤</span>
-                <label className="flex cursor-pointer items-center gap-1.5 text-[10.5px] font-semibold text-zinc-300">
-                  <input
-                    type="checkbox"
-                    checked={includeQuiz}
-                    onChange={(e) => setIncludeQuiz(e.target.checked)}
-                    className="accent-emerald-400"
-                  />
-                  형성평가 퀴즈 포함
-                </label>
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="text-[11px] font-bold text-emerald-300">수업 대상 · 교과</span>
+                <div className="flex items-center gap-2">
+                  <label className="flex cursor-pointer items-center gap-1 text-[10px] font-semibold text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={includeQuiz}
+                      onChange={(e) => setIncludeQuiz(e.target.checked)}
+                      className="accent-emerald-400"
+                    />
+                    퀴즈
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-1 text-[10px] font-semibold text-sky-300">
+                    <input
+                      type="checkbox"
+                      checked={dialogueMode}
+                      onChange={(e) => setDialogueMode(e.target.checked)}
+                      className="accent-sky-400"
+                    />
+                    2인 대화
+                  </label>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {EDUCATION_GRADE_PRESETS.map((g) => (
@@ -1287,6 +1320,7 @@ export function App() {
             }}
             onSeekToBeat={(beat) => playerRef.current?.seekTo(beat.startSec + 0.12)}
             onRegenerateBeatAudio={settings.apiKey ? handleRegenerateBeatAudio : undefined}
+            onRecordBeatAudio={handleRecordBeatAudio}
             onRewriteBeatWithAi={settings.apiKey ? handleRewriteBeatWithAi : undefined}
             onTranslateStoryboard={settings.apiKey ? handleTranslateStoryboard : undefined}
             onRepairCustomHtml={handleRepairCustomHtml}
@@ -1304,53 +1338,63 @@ export function App() {
         onCheckBridge={checkBridge}
       />
 
-      <StyleGalleryModal
-        open={styleModalOpen}
-        styles={CATALOG.styles}
-        selectedId={selectedStyle.id}
-        onSelect={(style) => {
-          setSelectedStyleId(style.id);
-          commitStoryboard({ ...storyboard, styleId: style.id, bgm: style.bgm as ExplainerStoryboard["bgm"] });
-        }}
-        onClose={() => setStyleModalOpen(false)}
-      />
+      <Suspense fallback={null}>
+        {styleModalOpen && (
+          <StyleGalleryModal
+            open={styleModalOpen}
+            styles={CATALOG.styles}
+            selectedId={selectedStyle.id}
+            onSelect={(style) => {
+              setSelectedStyleId(style.id);
+              commitStoryboard({ ...storyboard, styleId: style.id, bgm: style.bgm as ExplainerStoryboard["bgm"] });
+            }}
+            onClose={() => setStyleModalOpen(false)}
+          />
+        )}
 
-      <SourceIngestModal
-        open={sourceModalOpen}
-        onClose={() => setSourceModalOpen(false)}
-        onApplySource={(src) => {
-          setAttachedSource(src);
-          setTopic(src.suggestedTopic);
-          if (src.suggestedStyleId) setSelectedStyleId(src.suggestedStyleId);
-          if (src.suggestedSubject) setSubject(src.suggestedSubject);
-          setStatusMessage(`참고 자료 "${src.title}"이 첨부되었습니다. [수업 설명 영상 생성]을 눌러 반영하세요.`);
-        }}
-      />
+        {sourceModalOpen && (
+          <SourceIngestModal
+            open={sourceModalOpen}
+            onClose={() => setSourceModalOpen(false)}
+            onApplySource={(src) => {
+              setAttachedSource(src);
+              setTopic(src.suggestedTopic);
+              if (src.suggestedStyleId) setSelectedStyleId(src.suggestedStyleId);
+              if (src.suggestedSubject) setSubject(src.suggestedSubject);
+              setStatusMessage(`참고 자료 "${src.title}"이 첨부되었습니다. [수업 설명 영상 생성]을 눌러 반영하세요.`);
+            }}
+          />
+        )}
 
-      <ProjectDrawerModal
-        open={projectModalOpen}
-        projects={savedProjects}
-        activeProjectId={projectId}
-        onClose={() => setProjectModalOpen(false)}
-        onSelectProject={handleSelectProject}
-        onCreateNewProject={handleCreateNewProject}
-        onDuplicateProject={handleDuplicateProject}
-        onDeleteProject={handleDeleteProject}
-        onExportCurrentJson={handleExportCurrentJson}
-        onImportJsonFile={handleImportJsonFile}
-      />
+        {projectModalOpen && (
+          <ProjectDrawerModal
+            open={projectModalOpen}
+            projects={savedProjects}
+            activeProjectId={projectId}
+            onClose={() => setProjectModalOpen(false)}
+            onSelectProject={handleSelectProject}
+            onCreateNewProject={handleCreateNewProject}
+            onDuplicateProject={handleDuplicateProject}
+            onDeleteProject={handleDeleteProject}
+            onExportCurrentJson={handleExportCurrentJson}
+            onImportJsonFile={handleImportJsonFile}
+          />
+        )}
 
-      <ExportModal
-        open={exportModalOpen}
-        storyboard={storyboard}
-        compiledHtml={compiledExportHtml}
-        serverHtml={compiledServerHtml}
-        voiceClips={voiceClips}
-        bridgeConnected={bridgeConnected}
-        bridgeUrl={settings.bridgeUrl}
-        getIframe={() => playerRef.current?.getIframe() || null}
-        onClose={() => setExportModalOpen(false)}
-      />
+        {exportModalOpen && (
+          <ExportModal
+            open={exportModalOpen}
+            storyboard={storyboard}
+            compiledHtml={compiledExportHtml}
+            serverHtml={compiledServerHtml}
+            voiceClips={voiceClips}
+            bridgeConnected={bridgeConnected}
+            bridgeUrl={settings.bridgeUrl}
+            getIframe={() => playerRef.current?.getIframe() || null}
+            onClose={() => setExportModalOpen(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

@@ -10,7 +10,7 @@ export interface BeatAudioClip {
   arrayBuffer: ArrayBuffer;
   durationSec: number;
   mimeType: string;
-  provider: "gemini";
+  provider: "gemini" | "mic";
 }
 
 export const GEMINI_TTS_VOICES = [
@@ -125,8 +125,86 @@ export async function synthesizeBeatNarrationGemini(params: {
 }
 
 /**
+ * Multi-Speaker Dialogue TTS: Synthesizes a 2-speaker (Student question -> Teacher explanation)
+ * classroom dialogue clip using Gemini 3.8 Flash-Lite TTS speech_config.
+ */
+export async function synthesizeDialogueBeatGemini(params: {
+  apiKey: string;
+  beatId: string;
+  questionText: string;
+  answerText: string;
+  lang: "ko" | "en" | "ja";
+  teacherVoice?: string;
+  studentVoice?: string;
+}): Promise<BeatAudioClip> {
+  const ai = new GoogleGenAI({ apiKey: params.apiKey.trim() });
+  const teacherVoice = params.teacherVoice || (params.lang === "ko" ? "Kore" : "Aoede");
+  const studentVoice = params.studentVoice || (teacherVoice === "Puck" ? "Aoede" : "Puck");
+  const langCode = resolveTtsLangCode(params.lang);
+
+  const interaction = await ai.interactions.create({
+    model: "gemini-3.8-flash-lite-tts",
+    input: [
+      {
+        type: "text",
+        text: params.questionText,
+        annotations: [
+          {
+            type: "speech_metadata",
+            speaker: "Student",
+            style: params.lang === "ko" ? "호기심 가득하고 밝은 학생의 질문 톤" : "Curious, bright student asking a question",
+          },
+        ],
+      },
+      {
+        type: "text",
+        text: params.answerText,
+        annotations: [
+          {
+            type: "speech_metadata",
+            speaker: "Teacher",
+            style: params.lang === "ko" ? "친절하고 명료한 선생님의 개념 해설 톤" : "Warm, crystal-clear teacher explanation",
+          },
+        ],
+      },
+    ],
+    generation_config: {
+      speech_config: [
+        { speaker: "Student", voice: studentVoice, language: langCode },
+        { speaker: "Teacher", voice: teacherVoice, language: langCode },
+      ],
+    },
+    response_format: {
+      type: "audio",
+      mime_type: "audio/wav",
+    },
+    store: false,
+  });
+
+  const audio = interaction.output_audio;
+  if (!audio?.data) {
+    throw new Error(`대화 비트(${params.beatId})의 멀티 스피커 TTS 응답이 비어 있습니다.`);
+  }
+
+  const mimeType = audio.mime_type || "audio/wav";
+  const arrayBuffer = base64ToArrayBuffer(audio.data);
+  const blob = new Blob([arrayBuffer], { type: mimeType });
+  const blobUrl = URL.createObjectURL(blob);
+  const durationSec = await measureAudioDuration(arrayBuffer);
+
+  return {
+    beatId: params.beatId,
+    blobUrl,
+    arrayBuffer,
+    durationSec,
+    mimeType,
+    provider: "gemini",
+  };
+}
+
+/**
  * Generates Gemini TTS narration clips for all beats using bounded concurrency (3 workers),
- * automatic single retry per beat, and AbortSignal cancellation.
+ * automatic 2-speaker dialogue synthesis for `character-dialogue` beats, single retry, and AbortSignal cancellation.
  */
 export async function synthesizeStoryboardAudioGemini(params: {
   apiKey: string;
@@ -159,13 +237,26 @@ export async function synthesizeStoryboardAudioGemini(params: {
           throw new Error("사용자에 의해 음성 생성이 중단되었습니다.");
         }
         try {
-          const clip = await synthesizeBeatNarrationGemini({
-            apiKey: params.apiKey,
-            beatId: beat.id,
-            text: beat.narration,
-            lang: params.storyboard.lang,
-            voice: params.voice,
-          });
+          const isDialogueBeat =
+            beat.archetype === "character-dialogue" &&
+            Boolean(beat.data?.questionText?.trim()) &&
+            Boolean(beat.data?.answerText?.trim());
+          const clip = isDialogueBeat
+            ? await synthesizeDialogueBeatGemini({
+                apiKey: params.apiKey,
+                beatId: beat.id,
+                questionText: beat.data.questionText!,
+                answerText: beat.data.answerText!,
+                lang: params.storyboard.lang,
+                teacherVoice: params.voice,
+              })
+            : await synthesizeBeatNarrationGemini({
+                apiKey: params.apiKey,
+                beatId: beat.id,
+                text: beat.narration,
+                lang: params.storyboard.lang,
+                voice: params.voice,
+              });
           clips[beat.id] = clip;
           completed++;
           params.onProgress?.(completed, total, beat.chapterTitle);

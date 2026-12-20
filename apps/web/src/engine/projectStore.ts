@@ -6,7 +6,7 @@ export interface StoredVoiceClip {
   arrayBuffer: ArrayBuffer;
   durationSec: number;
   mimeType: string;
-  provider: "gemini";
+  provider: "gemini" | "mic";
 }
 
 export interface StudioProjectRecord {
@@ -79,7 +79,7 @@ export function hydrateVoiceClipsFromStorage(
       arrayBuffer: c.arrayBuffer,
       durationSec: c.durationSec,
       mimeType: c.mimeType || "audio/wav",
-      provider: "gemini",
+      provider: c.provider === "mic" ? "mic" : "gemini",
       blobUrl: URL.createObjectURL(blob),
     };
   }

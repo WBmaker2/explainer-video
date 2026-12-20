@@ -1,18 +1,122 @@
+import { strFromU8, unzipSync } from "fflate";
+
 /**
  * Multi-source content ingestion for Explainer Studio:
  * 1. Textbook / Lesson Notes / Markdown / Plain-text document parsing
- * 2. Public GitHub Repository ingestion (metadata, languages, tree, README)
- *    for automatic code & architecture explainer videos
+ * 2. Zero-extra-dependency browser-local HWPX (Hangul), PPTX (PowerPoint), DOCX (Word) XML extraction via fflate
+ * 3. Public GitHub Repository ingestion (metadata, languages, tree, README)
  */
 
 export interface IngestedSource {
-  kind: "document" | "github";
+  kind: "document" | "github" | "office";
   title: string;
   suggestedTopic: string;
   suggestedStyleId?: string;
   suggestedSubject?: string;
   summaryPreview: string;
   contextText: string;
+}
+
+function decodeXmlEntities(str: string): string {
+  return str
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#([0-9]+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)));
+}
+
+function extractXmlTagTexts(xml: string, tagRegex: RegExp): string {
+  const out: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = tagRegex.exec(xml)) !== null) {
+    const t = decodeXmlEntities(match[1]).trim();
+    if (t) out.push(t);
+  }
+  return out.join(" ");
+}
+
+/**
+ * Extracts readable lesson text directly in the browser from Korean Hangul (.hwpx),
+ * PowerPoint (.pptx), or Word (.docx) ZIP/XML containers with zero server calls.
+ */
+export function extractTextFromOfficeOrHwpxBytes(bytes: Uint8Array, filename: string): string {
+  const ext = filename.toLowerCase().split(".").pop() || "";
+  const files = unzipSync(bytes);
+  const names = Object.keys(files).sort();
+
+  if (ext === "hwpx") {
+    const sections = names.filter((n) => /^Contents\/section\d+\.xml$/i.test(n));
+    const chunks = sections.map((secName) => {
+      const xml = strFromU8(files[secName]);
+      // Extract <hp:t>...</hp:t> or <*:t>...</*:t> text runs while preserving paragraph breaks
+      const paragraphs = xml.split(/<\/(?:[a-z0-9_-]+:)?p>/i);
+      return paragraphs
+        .map((p) => extractXmlTagTexts(p, /<(?:[a-z0-9_-]+:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:[a-z0-9_-]+:)?t>/gi))
+        .filter(Boolean)
+        .join("\n");
+    });
+    return chunks.filter(Boolean).join("\n\n").trim();
+  }
+
+  if (ext === "pptx") {
+    const slides = names
+      .filter((n) => /^ppt\/slides\/slide\d+\.xml$/i.test(n))
+      .sort((a, b) => {
+        const na = parseInt(a.match(/slide(\d+)/i)?.[1] || "0", 10);
+        const nb = parseInt(b.match(/slide(\d+)/i)?.[1] || "0", 10);
+        return na - nb;
+      });
+    const chunks = slides.map((slideName, idx) => {
+      const xml = strFromU8(files[slideName]);
+      const text = extractXmlTagTexts(xml, /<a:t(?:\s[^>]*)?>([\s\S]*?)<\/a:t>/gi);
+      return text ? `[슬라이드 ${idx + 1}] ${text}` : "";
+    });
+    return chunks.filter(Boolean).join("\n").trim();
+  }
+
+  if (ext === "docx") {
+    const docEntry = files["word/document.xml"];
+    if (!docEntry) throw new Error("DOCX 문서 내 word/document.xml을 찾을 수 없습니다.");
+    const xml = strFromU8(docEntry);
+    const paragraphs = xml.split(/<\/w:p>/i);
+    return paragraphs
+      .map((p) => extractXmlTagTexts(p, /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/gi))
+      .filter(Boolean)
+      .join("\n")
+      .trim();
+  }
+
+  throw new Error(`지원하지 않는 문서 형식입니다: .${ext} (지원: .hwpx, .pptx, .docx, .md, .txt)`);
+}
+
+/**
+ * Ingests an uploaded classroom file (.hwpx, .pptx, .docx, .md, .txt) into an IngestedSource.
+ */
+export async function ingestUploadedClassroomFile(file: File): Promise<IngestedSource> {
+  const lower = file.name.toLowerCase();
+  const baseTitle = file.name.replace(/\.(hwpx|pptx|docx|md|markdown|txt)$/i, "");
+
+  if (lower.endsWith(".hwpx") || lower.endsWith(".pptx") || lower.endsWith(".docx")) {
+    const buf = await file.arrayBuffer();
+    const extracted = extractTextFromOfficeOrHwpxBytes(new Uint8Array(buf), file.name);
+    if (extracted.length < 10) {
+      throw new Error("문서에서 텍스트를 추출하지 못했습니다. 이미지로만 구성된 파일인지 확인해 주세요.");
+    }
+    const extLabel = lower.split(".").pop()?.toUpperCase() || "DOC";
+    return {
+      kind: "office",
+      title: `${baseTitle} (${extLabel})`,
+      suggestedTopic: `${baseTitle} 핵심 개념과 원리 쉽게 이해하기`,
+      summaryPreview: `${extLabel} 로컬 추출 완료 · ${extracted.length.toLocaleString()}자 · ${extracted.split(/\n+/).length}개 문단/슬라이드`,
+      contextText: extracted.slice(0, 7500),
+    };
+  }
+
+  const text = await file.text();
+  return prepareDocumentSource(text, baseTitle);
 }
 
 export function parseGitHubRepoSlug(input: string): { owner: string; repo: string } | null {

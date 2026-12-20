@@ -10,12 +10,17 @@ export const VISUAL_ARCHETYPES = [
   "timeline-chronicle",
   "step-cards",
   "quote-verdict",
-  // Education & Visual Expansion (Phase 2)
+  // Education & Visual Expansion (v1)
   "quiz-check",
   "formula-breakdown",
   "world-map-route",
   "donut-breakdown",
   "code-terminal-diff",
+  // Classroom Interactive Expansion (v2)
+  "character-dialogue",
+  "math-function-graph",
+  "process-cycle",
+  "venn-compare",
 ] as const;
 
 export type VisualArchetype = (typeof VISUAL_ARCHETYPES)[number];
@@ -78,6 +83,10 @@ export const ARCHETYPE_LABELS_KO: Record<VisualArchetype, { name: string; desc: 
   "world-map-route": { name: "세계 지도·경로", desc: "지리적 위치, 전파 경로, 글로벌 네트워크를 지도 위에 시각화", eduTag: "지리·역사" },
   "donut-breakdown": { name: "구성비 도넛 차트", desc: "전체 대비 구성 비율(대기 성분, 예산, 비중 등)을 직관화", eduTag: "비율" },
   "code-terminal-diff": { name: "코드·알고리즘 창", desc: "핵심 코드·명령어·실행 흐름을 하이라이트와 함께 해설", eduTag: "정보·SW" },
+  "character-dialogue": { name: "캐릭터 Q&A 대화", desc: "호기심 학생 질문 ↔ 선생님 핵심 답변을 손그림 캐릭터로 연출", eduTag: "대화형" },
+  "math-function-graph": { name: "수학·물리 함수 그래프", desc: "좌표평면 위 수식 곡선(이차함수·사인파 등)과 교점/극점 시각화", eduTag: "수학·물리" },
+  "process-cycle": { name: "순환·피드백 사이클", desc: "물·탄소·세포·경제 순환 등 원형 화살표 순환 구조 시각화", eduTag: "순환 구조" },
+  "venn-compare": { name: "벤 다이어그램 비교", desc: "두 개념의 고유 특징과 핵심 교집합(공통점)을 한눈에 비교", eduTag: "교집합 비교" },
 };
 
 export const EDUCATION_GRADE_PRESETS = [
@@ -115,6 +124,15 @@ export const MapPointSchema = z.object({
   highlight: z.boolean().optional(),
 });
 
+export const MathFunctionSpecSchema = z.object({
+  label: z.string().min(1).max(40),
+  kind: z.enum(["linear", "quadratic", "cubic", "sine", "exponential", "inverse"]).default("quadratic"),
+  a: z.number().default(1),
+  b: z.number().default(0),
+  c: z.number().default(0),
+  highlight: z.boolean().optional(),
+});
+
 export const BeatDataSchema = z.object({
   metricPrimary: z.string().max(48).optional(),
   metricSecondary: z.string().max(80).optional(),
@@ -125,7 +143,7 @@ export const BeatDataSchema = z.object({
   leftPoints: z.array(z.string().max(80)).max(4).optional(),
   rightPoints: z.array(z.string().max(80)).max(4).optional(),
   badgeText: z.string().max(36).optional(),
-  // Education & Phase 2 extensions
+  // v1 Education extensions
   quizOptions: z.array(z.string().max(70)).max(4).optional(),
   quizAnswerIndex: z.number().int().min(0).max(3).optional(),
   quizExplanation: z.string().max(120).optional(),
@@ -135,6 +153,17 @@ export const BeatDataSchema = z.object({
   codeLines: z.array(z.string().max(90)).max(9).optional(),
   highlightLines: z.array(z.number().int().min(1).max(9)).max(4).optional(),
   imageDataUrl: z.string().max(2_500_000).optional(),
+  // v2 Classroom Interactive extensions
+  speakerA: z.string().max(24).optional(),
+  speakerB: z.string().max(24).optional(),
+  questionText: z.string().max(120).optional(),
+  answerText: z.string().max(140).optional(),
+  overlapTitle: z.string().max(36).optional(),
+  overlapPoints: z.array(z.string().max(54)).max(3).optional(),
+  mathFunctions: z.array(MathFunctionSpecSchema).max(2).optional(),
+  mathHighlightLabel: z.string().max(44).optional(),
+  mathHighlightX: z.number().optional(),
+  mathHighlightY: z.number().optional(),
 });
 
 export const SceneBeatSchema = z.object({
@@ -153,6 +182,7 @@ export const SceneBeatSchema = z.object({
 export const EducationMetaSchema = z.object({
   gradeLevel: z.string().max(40).optional(),
   subject: z.string().max(40).optional(),
+  unitTag: z.string().max(48).optional(),
   learningObjectives: z.array(z.string().max(100)).max(5).optional(),
   keyTerms: z
     .array(
@@ -180,6 +210,8 @@ export const ExplainerStoryboardSchema = z.object({
   totalDurationSec: z.number().min(6).max(240),
   bgm: z.enum(BGM_PRESETS).default("editorial_pulse"),
   captionStyle: z.enum(CAPTION_STYLES).optional(),
+  captionHighlight: z.boolean().optional(),
+  dialogueMode: z.boolean().optional(),
   education: EducationMetaSchema.optional(),
   brandKit: BrandKitSchema.optional(),
   beats: z.array(SceneBeatSchema).min(2).max(12),
@@ -189,6 +221,7 @@ export type SceneBeat = z.infer<typeof SceneBeatSchema>;
 export type BeatData = z.infer<typeof BeatDataSchema>;
 export type VisualItem = z.infer<typeof VisualItemSchema>;
 export type MapPoint = z.infer<typeof MapPointSchema>;
+export type MathFunctionSpec = z.infer<typeof MathFunctionSpecSchema>;
 export type EducationMeta = z.infer<typeof EducationMetaSchema>;
 export type BrandKit = z.infer<typeof BrandKitSchema>;
 export type ExplainerStoryboard = z.infer<typeof ExplainerStoryboardSchema>;
@@ -226,7 +259,7 @@ export function normalizeStoryboardTiming(raw: ExplainerStoryboard): ExplainerSt
 }
 
 /**
- * Re-aligns beat durations to match actual measured TTS audio clip durations.
+ * Re-aligns beat durations to match actual measured TTS/mic audio clip durations.
  */
 export function alignStoryboardToAudioDurations(
   storyboard: ExplainerStoryboard,
@@ -345,13 +378,38 @@ export const BEAT_JSON_SCHEMA = {
         codeTitle: { type: "string" },
         codeLines: { type: "array", items: { type: "string" } },
         highlightLines: { type: "array", items: { type: "integer" } },
+        speakerA: { type: "string" },
+        speakerB: { type: "string" },
+        questionText: { type: "string" },
+        answerText: { type: "string" },
+        overlapTitle: { type: "string" },
+        overlapPoints: { type: "array", items: { type: "string" } },
+        mathFunctions: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            required: ["label", "kind", "a", "b", "c"],
+            properties: {
+              label: { type: "string" },
+              kind: { type: "string", enum: ["linear", "quadratic", "cubic", "sine", "exponential", "inverse"] },
+              a: { type: "number" },
+              b: { type: "number" },
+              c: { type: "number" },
+              highlight: { type: "boolean" },
+            },
+          },
+        },
+        mathHighlightLabel: { type: "string" },
+        mathHighlightX: { type: "number" },
+        mathHighlightY: { type: "number" },
       },
     },
   },
 } as const;
 
 /**
- * JSON Schema passed to Gemini 3.5 Flash-Lite response_format.
+ * JSON Schema passed to Gemini Interactions API response_format.
  */
 export const STORYBOARD_JSON_SCHEMA = {
   type: "object",
@@ -371,6 +429,7 @@ export const STORYBOARD_JSON_SCHEMA = {
       properties: {
         gradeLevel: { type: "string" },
         subject: { type: "string" },
+        unitTag: { type: "string" },
         learningObjectives: { type: "array", items: { type: "string" } },
         keyTerms: {
           type: "array",

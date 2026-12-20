@@ -19,6 +19,8 @@ import {
   X,
   Music,
   ShieldAlert,
+  Mic,
+  Square,
 } from "lucide-react";
 import {
   ARCHETYPE_LABELS_KO,
@@ -29,11 +31,13 @@ import {
   normalizeStoryboardTiming,
   type BgmPreset,
   type ExplainerStoryboard,
+  type MathFunctionSpec,
   type SceneBeat,
   type SfxType,
   type VisualArchetype,
 } from "../engine/sceneSchema";
 import type { BeatAudioClip } from "../engine/geminiTts";
+import { startBeatMicRecording, type ActiveMicSession } from "../engine/micRecorder";
 
 interface StoryboardEditorProps {
   mode: "structured" | "custom-code";
@@ -49,6 +53,7 @@ interface StoryboardEditorProps {
   onChangeCustomHtml: (html: string) => void;
   onSeekToBeat: (beat: SceneBeat) => void;
   onRegenerateBeatAudio?: (beat: SceneBeat) => void;
+  onRecordBeatAudio?: (beat: SceneBeat, clip: BeatAudioClip) => void;
   onRewriteBeatWithAi?: (beat: SceneBeat, instruction: string) => Promise<void>;
   onTranslateStoryboard?: (targetLang: "ko" | "en" | "ja") => void;
   onRepairCustomHtml?: (autoLoop?: boolean) => void;
@@ -79,6 +84,7 @@ export function StoryboardEditor({
   onChangeCustomHtml,
   onSeekToBeat,
   onRegenerateBeatAudio,
+  onRecordBeatAudio,
   onRewriteBeatWithAi,
   onTranslateStoryboard,
   onRepairCustomHtml,
@@ -86,6 +92,37 @@ export function StoryboardEditor({
   const [expandedId, setExpandedId] = useState<string>(storyboard.beats[0]?.id || "");
   const [rightTab, setRightTab] = useState<"beats" | "lesson">("beats");
   const [aiPromptByBeat, setAiPromptByBeat] = useState<Record<string, string>>({});
+  const [recordingBeatId, setRecordingBeatId] = useState<string | null>(null);
+  const [micSession, setMicSession] = useState<ActiveMicSession | null>(null);
+  const [micError, setMicError] = useState<string | null>(null);
+
+  const handleToggleMicRecord = async (beat: SceneBeat) => {
+    setMicError(null);
+    if (recordingBeatId === beat.id && micSession) {
+      try {
+        const clip = await micSession.stop();
+        setMicSession(null);
+        setRecordingBeatId(null);
+        onRecordBeatAudio?.(beat, clip);
+      } catch (err) {
+        setMicError((err as Error).message);
+        setMicSession(null);
+        setRecordingBeatId(null);
+      }
+      return;
+    }
+    if (micSession) {
+      micSession.cancel();
+      setMicSession(null);
+    }
+    try {
+      const session = await startBeatMicRecording(beat.id);
+      setMicSession(session);
+      setRecordingBeatId(beat.id);
+    } catch (err) {
+      setMicError((err as Error).message);
+    }
+  };
 
   // Track B Enhanced Code Editor with line numbers & self-healing QA loop
   if (mode === "custom-code") {
@@ -339,9 +376,35 @@ export function StoryboardEditor({
             </div>
           )}
 
-          {/* Classroom Brand Kit / Watermark */}
+          {/* Classroom Brand Kit / Watermark + Unit Tag + Caption Focus */}
           <div className="space-y-2.5 rounded-xl border border-zinc-800 bg-[#10131C] p-3">
-            <div className="text-[11px] font-bold text-zinc-200">교실 · 채널 브랜드 키트</div>
+            <div className="text-[11px] font-bold text-zinc-200">교실 · 단원 · 브랜드 키트</div>
+            <div>
+              <label className="mb-1 block text-[10.5px] text-zinc-400">단원 / 시리즈 태그 (보관함 필터용)</label>
+              <input
+                type="text"
+                value={storyboard.education?.unitTag || ""}
+                onChange={(e) =>
+                  onChangeStoryboard({
+                    ...storyboard,
+                    education: { ...storyboard.education, unitTag: e.target.value },
+                  })
+                }
+                placeholder="예: 중2 과학 · 4단원 광합성"
+                className="w-full rounded-lg border border-zinc-700 bg-[#090B10] px-2.5 py-1.5 text-xs text-zinc-100 focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+            <label className="flex cursor-pointer items-center justify-between rounded-lg border border-zinc-800 bg-[#090B10] px-2.5 py-1.5 text-[11px] text-zinc-200">
+              <span>읽기 집중 자막 진행선 표시</span>
+              <input
+                type="checkbox"
+                checked={storyboard.captionHighlight !== false}
+                onChange={(e) =>
+                  onChangeStoryboard({ ...storyboard, captionHighlight: e.target.checked })
+                }
+                className="accent-sky-400"
+              />
+            </label>
             <div>
               <label className="mb-1 block text-[10.5px] text-zinc-400">워터마크 / 학교·수업명</label>
               <input
@@ -558,7 +621,8 @@ export function StoryboardEditor({
               beat.archetype === "timeline-chronicle" ||
               beat.archetype === "step-cards" ||
               beat.archetype === "formula-breakdown" ||
-              beat.archetype === "donut-breakdown";
+              beat.archetype === "donut-breakdown" ||
+              beat.archetype === "process-cycle";
             const usesValue = beat.archetype === "scale-comparison" || beat.archetype === "donut-breakdown";
 
             return (
@@ -677,7 +741,7 @@ export function StoryboardEditor({
                     {/* Archetype & Duration */}
                     <div className="grid grid-cols-3 gap-2">
                       <div className="col-span-2">
-                        <label className="mb-1 block text-[10.5px] font-semibold text-zinc-400">시각 아키타입 (14종)</label>
+                        <label className="mb-1 block text-[10.5px] font-semibold text-zinc-400">시각 아키타입 (18종)</label>
                         <select
                           value={beat.archetype}
                           onChange={(e) =>
@@ -740,6 +804,7 @@ export function StoryboardEditor({
                       beat.archetype === "data-curve" ||
                       beat.archetype === "orbit-metaphor" ||
                       beat.archetype === "donut-breakdown" ||
+                      beat.archetype === "process-cycle" ||
                       beat.archetype === "quote-verdict") && (
                       <div className="grid grid-cols-2 gap-2">
                         <div>
@@ -1285,20 +1350,255 @@ export function StoryboardEditor({
                       </div>
                     </div>
 
-                    {/* Narration Script & Individual TTS Regen */}
-                    <div>
-                      <div className="mb-1 flex items-center justify-between">
-                        <label className="text-[10.5px] font-semibold text-zinc-400">나레이션 & 자막 대본</label>
-                        {onRegenerateBeatAudio && (
-                          <button
-                            type="button"
-                            onClick={() => onRegenerateBeatAudio(beat)}
-                            className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-sky-400 hover:text-sky-300"
-                          >
-                            <Volume2 className="h-3 w-3" /> 이 장면 음성 재생성
-                          </button>
-                        )}
+                    {/* Character Q&A Dialogue Editor */}
+                    {beat.archetype === "character-dialogue" && (
+                      <div className="space-y-2 rounded-lg border border-sky-500/30 bg-sky-500/8 p-2.5">
+                        <div className="text-[10.5px] font-bold text-sky-300">캐릭터 Q&A 대화 (2인 화자 TTS 지원)</div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <input
+                            type="text"
+                            value={beat.data?.speakerA || "호기심 학생"}
+                            onChange={(e) =>
+                              updateBeat(beat.id, (b) => ({ ...b, data: { ...b.data, speakerA: e.target.value } }))
+                            }
+                            placeholder="화자 A (질문자)"
+                            className="rounded border border-zinc-700 bg-[#090B10] px-2 py-1 text-[11px] text-zinc-200"
+                          />
+                          <input
+                            type="text"
+                            value={beat.data?.speakerB || "선생님"}
+                            onChange={(e) =>
+                              updateBeat(beat.id, (b) => ({ ...b, data: { ...b.data, speakerB: e.target.value } }))
+                            }
+                            placeholder="화자 B (해설자)"
+                            className="rounded border border-zinc-700 bg-[#090B10] px-2 py-1 text-[11px] text-sky-300"
+                          />
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={beat.data?.questionText || ""}
+                          onChange={(e) =>
+                            updateBeat(beat.id, (b) => ({ ...b, data: { ...b.data, questionText: e.target.value } }))
+                          }
+                          placeholder="학생 질문 말풍선 내용"
+                          className="w-full resize-none rounded border border-zinc-700 bg-[#090B10] p-1.5 text-[11px] text-zinc-100"
+                        />
+                        <textarea
+                          rows={2}
+                          value={beat.data?.answerText || ""}
+                          onChange={(e) =>
+                            updateBeat(beat.id, (b) => ({ ...b, data: { ...b.data, answerText: e.target.value } }))
+                          }
+                          placeholder="선생님 핵심 답변 말풍선 내용"
+                          className="w-full resize-none rounded border border-sky-500/40 bg-[#090B10] p-1.5 text-[11px] text-zinc-100"
+                        />
                       </div>
+                    )}
+
+                    {/* Math Function Graph Editor */}
+                    {beat.archetype === "math-function-graph" && (
+                      <div className="space-y-2 rounded-lg border border-indigo-500/30 bg-indigo-500/8 p-2.5">
+                        <div className="text-[10.5px] font-bold text-indigo-300">좌표평면 수학 함수 설정</div>
+                        {(beat.data?.mathFunctions || [{ label: "y = 0.25x² - 1", kind: "quadratic", a: 0.25, b: 0, c: -1, highlight: true }]).map(
+                          (fn, fi) => (
+                            <div key={fi} className="space-y-1 rounded border border-zinc-800 bg-[#090B10] p-2">
+                              <div className="flex gap-1.5">
+                                <input
+                                  type="text"
+                                  value={fn.label}
+                                  onChange={(e) => {
+                                    const list = [...(beat.data?.mathFunctions || [fn])];
+                                    list[fi] = { ...fn, label: e.target.value };
+                                    updateBeat(beat.id, (b) => ({ ...b, data: { ...b.data, mathFunctions: list } }));
+                                  }}
+                                  className="font-mono-code flex-1 rounded border border-zinc-700 bg-[#111520] px-1.5 py-0.5 text-[11px] text-sky-300"
+                                />
+                                <select
+                                  value={fn.kind}
+                                  onChange={(e) => {
+                                    const list = [...(beat.data?.mathFunctions || [fn])];
+                                    list[fi] = { ...fn, kind: e.target.value as MathFunctionSpec["kind"] };
+                                    updateBeat(beat.id, (b) => ({ ...b, data: { ...b.data, mathFunctions: list } }));
+                                  }}
+                                  className="rounded border border-zinc-700 bg-[#111520] px-1.5 py-0.5 text-[10.5px] text-zinc-200"
+                                >
+                                  <option value="linear">일차 (ax+b)</option>
+                                  <option value="quadratic">이차 (ax²+bx+c)</option>
+                                  <option value="cubic">삼차</option>
+                                  <option value="sine">사인파</option>
+                                  <option value="exponential">지수함수</option>
+                                  <option value="inverse">반비례</option>
+                                </select>
+                              </div>
+                              <div className="grid grid-cols-3 gap-1">
+                                {(["a", "b", "c"] as const).map((coef) => (
+                                  <label key={coef} className="flex items-center gap-1 text-[10px] text-zinc-400">
+                                    {coef}:
+                                    <input
+                                      type="number"
+                                      step={0.1}
+                                      value={fn[coef]}
+                                      onChange={(e) => {
+                                        const list = [...(beat.data?.mathFunctions || [fn])];
+                                        list[fi] = { ...fn, [coef]: Number(e.target.value) || 0 };
+                                        updateBeat(beat.id, (b) => ({ ...b, data: { ...b.data, mathFunctions: list } }));
+                                      }}
+                                      className="font-mono-code w-full rounded border border-zinc-700 bg-[#111520] px-1 py-0.5 text-[10.5px] text-zinc-100"
+                                    />
+                                  </label>
+                                ))}
+                              </div>
+                            </div>
+                          )
+                        )}
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <input
+                            type="text"
+                            value={beat.data?.mathHighlightLabel || ""}
+                            onChange={(e) =>
+                              updateBeat(beat.id, (b) => ({ ...b, data: { ...b.data, mathHighlightLabel: e.target.value } }))
+                            }
+                            placeholder="강조점 라벨"
+                            className="col-span-1 rounded border border-zinc-700 bg-[#090B10] px-1.5 py-1 text-[10.5px] text-amber-200"
+                          />
+                          <input
+                            type="number"
+                            step={0.5}
+                            value={beat.data?.mathHighlightX ?? 0}
+                            onChange={(e) =>
+                              updateBeat(beat.id, (b) => ({ ...b, data: { ...b.data, mathHighlightX: Number(e.target.value) } }))
+                            }
+                            placeholder="x"
+                            className="font-mono-code rounded border border-zinc-700 bg-[#090B10] px-1.5 py-1 text-[10.5px] text-zinc-200"
+                          />
+                          <input
+                            type="number"
+                            step={0.5}
+                            value={beat.data?.mathHighlightY ?? 0}
+                            onChange={(e) =>
+                              updateBeat(beat.id, (b) => ({ ...b, data: { ...b.data, mathHighlightY: Number(e.target.value) } }))
+                            }
+                            placeholder="y"
+                            className="font-mono-code rounded border border-zinc-700 bg-[#090B10] px-1.5 py-1 text-[10.5px] text-zinc-200"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Venn Diagram Editor */}
+                    {beat.archetype === "venn-compare" && (
+                      <div className="space-y-2 rounded-lg border border-zinc-800 bg-[#0A0C12] p-2.5">
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <input
+                            type="text"
+                            value={beat.data?.leftTitle || ""}
+                            onChange={(e) =>
+                              updateBeat(beat.id, (b) => ({ ...b, data: { ...b.data, leftTitle: e.target.value } }))
+                            }
+                            placeholder="개념 A"
+                            className="rounded border border-zinc-700 bg-[#090B10] px-1.5 py-1 text-[10.5px] font-bold text-zinc-200"
+                          />
+                          <input
+                            type="text"
+                            value={beat.data?.overlapTitle || "공통점"}
+                            onChange={(e) =>
+                              updateBeat(beat.id, (b) => ({ ...b, data: { ...b.data, overlapTitle: e.target.value } }))
+                            }
+                            placeholder="교집합"
+                            className="rounded border border-amber-500/40 bg-[#090B10] px-1.5 py-1 text-[10.5px] font-bold text-amber-300"
+                          />
+                          <input
+                            type="text"
+                            value={beat.data?.rightTitle || ""}
+                            onChange={(e) =>
+                              updateBeat(beat.id, (b) => ({ ...b, data: { ...b.data, rightTitle: e.target.value } }))
+                            }
+                            placeholder="개념 B"
+                            className="rounded border border-sky-500/40 bg-[#090B10] px-1.5 py-1 text-[10.5px] font-bold text-sky-300"
+                          />
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <textarea
+                            rows={3}
+                            value={(beat.data?.leftPoints || []).join("\n")}
+                            onChange={(e) =>
+                              updateBeat(beat.id, (b) => ({
+                                ...b,
+                                data: { ...b.data, leftPoints: e.target.value.split("\n").filter(Boolean).slice(0, 3) },
+                              }))
+                            }
+                            placeholder="A 특징"
+                            className="resize-none rounded border border-zinc-800 bg-[#090B10] p-1 text-[10px] text-zinc-300"
+                          />
+                          <textarea
+                            rows={3}
+                            value={(beat.data?.overlapPoints || []).join("\n")}
+                            onChange={(e) =>
+                              updateBeat(beat.id, (b) => ({
+                                ...b,
+                                data: { ...b.data, overlapPoints: e.target.value.split("\n").filter(Boolean).slice(0, 2) },
+                              }))
+                            }
+                            placeholder="공통점"
+                            className="resize-none rounded border border-amber-500/30 bg-[#090B10] p-1 text-[10px] text-amber-200"
+                          />
+                          <textarea
+                            rows={3}
+                            value={(beat.data?.rightPoints || []).join("\n")}
+                            onChange={(e) =>
+                              updateBeat(beat.id, (b) => ({
+                                ...b,
+                                data: { ...b.data, rightPoints: e.target.value.split("\n").filter(Boolean).slice(0, 3) },
+                              }))
+                            }
+                            placeholder="B 특징"
+                            className="resize-none rounded border border-zinc-800 bg-[#090B10] p-1 text-[10px] text-zinc-200"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Narration Script, Individual TTS Regen & Teacher Direct Mic Recording */}
+                    <div>
+                      <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+                        <label className="text-[10.5px] font-semibold text-zinc-400">나레이션 & 자막 대본</label>
+                        <div className="flex items-center gap-2">
+                          {onRecordBeatAudio && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleMicRecord(beat)}
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-bold transition ${
+                                recordingBeatId === beat.id
+                                  ? "animate-pulse bg-rose-500 text-white"
+                                  : "text-emerald-400 hover:bg-emerald-500/15"
+                              }`}
+                              title="교사 본인 목소리로 이 장면 직접 녹음 (비용 ₩0 · 48kHz WAV 자동 정렬)"
+                            >
+                              {recordingBeatId === beat.id ? (
+                                <>
+                                  <Square className="h-2.5 w-2.5 fill-current" /> 녹음 완료
+                                </>
+                              ) : (
+                                <>
+                                  <Mic className="h-3 w-3" /> 직접 녹음
+                                </>
+                              )}
+                            </button>
+                          )}
+                          {onRegenerateBeatAudio && (
+                            <button
+                              type="button"
+                              onClick={() => onRegenerateBeatAudio(beat)}
+                              className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-sky-400 hover:text-sky-300"
+                            >
+                              <Volume2 className="h-3 w-3" /> AI 음성
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {micError && (
+                        <div className="mb-1 rounded bg-rose-500/15 px-2 py-1 text-[10.5px] text-rose-300">{micError}</div>
+                      )}
                       <textarea
                         rows={3}
                         value={beat.narration}

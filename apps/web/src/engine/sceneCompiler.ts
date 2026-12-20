@@ -31,6 +31,7 @@ export interface CompiledStagePayload {
   narrationFull: string;
   showCaptions: boolean;
   captionStyle: CaptionStyle;
+  captionHighlight: boolean;
 }
 
 function safeJsonForScript(data: unknown): string {
@@ -177,6 +178,7 @@ export function compileStoryboardPayload(opts: {
     narrationFull,
     showCaptions,
     captionStyle: storyboard.captionStyle || "modern_box",
+    captionHighlight: storyboard.captionHighlight !== false,
   };
 }
 
@@ -249,6 +251,7 @@ import {
 import {
   drawSketchCircle,
   drawMarkerStroke,
+  drawSketchCharacter,
   drawWatercolorWash,
   drawHalftoneDots
 } from "${base}/runtime/sketch-fx.js";
@@ -670,6 +673,34 @@ function drawBottomCaption(st, t) {
   const boxX = (W - boxW) / 2;
   const boxY = safe.bottom - boxH;
 
+  const chunkProgress = clamp((t - active.start) / Math.max(0.25, active.end - active.start), 0, 1);
+
+  const drawHighlightedLine = (lineStr, yPos, textColor, weight, shadowOpts = {}) => {
+    st.drawText(lineStr, W / 2, yPos, {
+      size: fontSize,
+      weight,
+      family: FONT,
+      color: textColor,
+      align: "center",
+      baseline: "top",
+      alpha,
+      maxWidth: boxW - padX * 1.4,
+      role: "caption",
+      ...shadowOpts,
+    });
+  };
+
+  const drawReadingBar = () => {
+    if (PAYLOAD.captionHighlight === false || visibleLines.length === 0) return;
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.fillStyle = withAlpha(TH.accent, 0.25);
+    ctx.fillRect(boxX + 12, boxY + boxH - 4, boxW - 24, 3);
+    ctx.fillStyle = stylePreset === "cinema_yellow" ? "#FDE047" : TH.accent;
+    ctx.fillRect(boxX + 12, boxY + boxH - 4, (boxW - 24) * chunkProgress, 3);
+    ctx.restore();
+  };
+
   if (stylePreset === "cinema_yellow") {
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -677,19 +708,11 @@ function drawBottomCaption(st, t) {
     ctx.fillStyle = "rgba(4, 6, 12, 0.78)";
     ctx.fill();
     ctx.restore();
+    drawReadingBar();
     for (let i = 0; i < visibleLines.length; i++) {
-      st.drawText(visibleLines[i], W / 2, boxY + padY + i * lineH, {
-        size: fontSize,
-        weight: 800,
-        family: FONT,
-        color: "#FDE047",
-        align: "center",
-        baseline: "top",
-        alpha,
-        maxWidth: boxW - padX * 1.3,
+      drawHighlightedLine(visibleLines[i], boxY + padY + i * lineH, "#FDE047", 800, {
         shadowBlur: 10,
         shadowColor: "rgba(0,0,0,0.85)",
-        role: "caption",
       });
     }
   } else if (stylePreset === "edu_minimal") {
@@ -701,18 +724,9 @@ function drawBottomCaption(st, t) {
     ctx.fillStyle = TH.accent;
     ctx.fillRect(boxX, boxY, 6, boxH);
     ctx.restore();
+    drawReadingBar();
     for (let i = 0; i < visibleLines.length; i++) {
-      st.drawText(visibleLines[i], W / 2, boxY + padY + i * lineH, {
-        size: fontSize,
-        weight: 700,
-        family: FONT,
-        color: TH.isLight ? "#0F172A" : "#F8FAFC",
-        align: "center",
-        baseline: "top",
-        alpha,
-        maxWidth: boxW - padX * 1.4,
-        role: "caption",
-      });
+      drawHighlightedLine(visibleLines[i], boxY + padY + i * lineH, TH.isLight ? "#0F172A" : "#F8FAFC", 700);
     }
   } else {
     ctx.save();
@@ -724,18 +738,9 @@ function drawBottomCaption(st, t) {
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.restore();
+    drawReadingBar();
     for (let i = 0; i < visibleLines.length; i++) {
-      st.drawText(visibleLines[i], W / 2, boxY + padY + i * lineH, {
-        size: fontSize,
-        weight: 600,
-        family: FONT,
-        color: "#FFFFFF",
-        align: "center",
-        baseline: "top",
-        alpha,
-        maxWidth: boxW - padX * 1.4,
-        role: "caption",
-      });
+      drawHighlightedLine(visibleLines[i], boxY + padY + i * lineH, "#FFFFFF", 600);
     }
   }
 }
@@ -2478,6 +2483,516 @@ function renderCodeTerminalDiff(st, beat, localT, dur, alpha) {
   });
 }
 
+/* ==================== v2 CLASSROOM INTERACTIVE ARCHETYPES (15-18) ==================== */
+
+function renderCharacterDialogue(st, beat, localT, dur, alpha) {
+  const { ctx, safe, isPortrait } = st;
+  const captionGuard = PAYLOAD.showCaptions ? (isPortrait ? 156 : 132) : 32;
+  const contentTop = drawBeatHeading(st, beat, localT, alpha, safe.top + 68) + 20;
+  const contentBot = safe.bottom - captionGuard;
+  const areaH = Math.max(260, contentBot - contentTop);
+
+  const speakerA = beat.data?.speakerA || "호기심 학생";
+  const speakerB = beat.data?.speakerB || "선생님";
+  const qText = beat.data?.questionText || "선생님, 왜 이런 현상이 일어나는 건가요?";
+  const aText = beat.data?.answerText || "핵심 원리를 단계별로 나누어 보면 아주 쉽게 이해할 수 있어요!";
+
+  const pA = Easing.easeOutCubic(clamp((localT - 0.1) / 0.5, 0, 1));
+  const pB = Easing.easeOutCubic(clamp((localT - Math.min(1.4, dur * 0.34)) / 0.55, 0, 1));
+
+  if (!isPortrait) {
+    const gap = 36;
+    const colW = (safe.w - gap) / 2;
+    const leftX = safe.left;
+    const rightX = safe.left + colW + gap;
+    const charY = contentBot - 110;
+
+    // Student speech bubble (left)
+    const bubbleH = Math.min(220, areaH * 0.52);
+    drawSkinCard(ctx, leftX, contentTop + 8, colW, bubbleH, {
+      highlighted: false,
+      alpha: alpha * pA,
+      radius: 24,
+      seed: 401,
+    });
+    st.drawChip(speakerA, leftX + 26, contentTop + 34, {
+      size: 18,
+      weight: 800,
+      bg: withAlpha(TH.accentSecondary, 0.18),
+      border: withAlpha(TH.accentSecondary, 0.5),
+      color: TH.accentSecondary,
+      alpha: alpha * pA,
+      family: FONT,
+    });
+    st.drawParagraph(qText, leftX + 26, contentTop + 78, colW - 52, 36, {
+      size: 26,
+      weight: 700,
+      family: FONT,
+      color: TH.ink,
+      baseline: "top",
+      alpha: alpha * pA,
+      role: "dialogue-q",
+    });
+
+    // Draw student character
+    ctx.save();
+    ctx.globalAlpha = alpha * pA;
+    drawSketchCharacter(ctx, leftX + colW * 0.25, charY, 1.05, "confused", localT, {
+      color: TH.ink,
+      accent: TH.accentSecondary,
+      chalk: !TH.isLight,
+      progress: clamp(localT / 0.7, 0, 1),
+    });
+    ctx.restore();
+
+    // Teacher speech bubble (right)
+    drawSkinCard(ctx, rightX, contentTop + 8, colW, bubbleH, {
+      highlighted: true,
+      alpha: alpha * pB,
+      radius: 24,
+      seed: 409,
+      sheenTime: localT,
+    });
+    st.drawChip(speakerB, rightX + 26, contentTop + 34, {
+      size: 18,
+      weight: 800,
+      bg: withAlpha(TH.accent, 0.18),
+      border: withAlpha(TH.accent, 0.55),
+      color: TH.accent,
+      alpha: alpha * pB,
+      family: FONT,
+    });
+    st.drawParagraph(aText, rightX + 26, contentTop + 78, colW - 52, 36, {
+      size: 26,
+      weight: 700,
+      family: FONT,
+      color: TH.ink,
+      baseline: "top",
+      alpha: alpha * pB,
+      role: "dialogue-a",
+    });
+
+    // Draw teacher character
+    ctx.save();
+    ctx.globalAlpha = alpha * pB;
+    drawSketchCharacter(ctx, rightX + colW * 0.75, charY, 1.05, "idea", localT, {
+      color: TH.ink,
+      accent: TH.accent,
+      chalk: !TH.isLight,
+      progress: clamp((localT - 1.1) / 0.7, 0, 1),
+    });
+    ctx.restore();
+  } else {
+    const gap = 28;
+    const cardH = Math.min(260, (areaH - gap) / 2);
+    const blocks = [
+      { speaker: speakerA, text: qText, y: contentTop, p: pA, hl: false, pose: "confused", col: TH.accentSecondary },
+      { speaker: speakerB, text: aText, y: contentTop + cardH + gap, p: pB, hl: true, pose: "idea", col: TH.accent },
+    ];
+    blocks.forEach((blk, idx) => {
+      drawSkinCard(ctx, safe.left, blk.y, safe.w, cardH, {
+        highlighted: blk.hl,
+        alpha: alpha * blk.p,
+        radius: 22,
+        seed: 421 + idx * 7,
+      });
+      ctx.save();
+      ctx.globalAlpha = alpha * blk.p;
+      drawSketchCharacter(ctx, safe.left + 84, blk.y + cardH * 0.62, 0.78, blk.pose, localT, {
+        color: TH.ink,
+        accent: blk.col,
+        chalk: !TH.isLight,
+        progress: blk.p,
+      });
+      ctx.restore();
+
+      st.drawText(blk.speaker, safe.left + 166, blk.y + 26, {
+        size: 24,
+        weight: 800,
+        family: FONT,
+        color: blk.col,
+        baseline: "top",
+        alpha: alpha * blk.p,
+        maxWidth: safe.w - 196,
+        role: "dialogue-speaker",
+      });
+      st.drawParagraph(blk.text, safe.left + 166, blk.y + 68, safe.w - 196, 36, {
+        size: 25,
+        weight: 600,
+        family: FONT,
+        color: TH.ink,
+        baseline: "top",
+        alpha: alpha * blk.p,
+        role: "dialogue-body",
+      });
+    });
+  }
+}
+
+function evalMathFn(fn, x) {
+  const a = Number(fn.a ?? 1);
+  const b = Number(fn.b ?? 0);
+  const c = Number(fn.c ?? 0);
+  switch (fn.kind) {
+    case "linear":
+      return a * x + b;
+    case "cubic":
+      return a * x * x * x + b * x + c;
+    case "sine":
+      return a * Math.sin(Math.max(0.1, b || 1) * x) + c;
+    case "exponential":
+      return a * Math.pow(Math.max(1.05, Math.abs(b) || 1.6), x) + c;
+    case "inverse":
+      return Math.abs(x) < 0.28 ? NaN : a / x + c;
+    case "quadratic":
+    default:
+      return a * x * x + b * x + c;
+  }
+}
+
+function renderMathFunctionGraph(st, beat, localT, dur, alpha) {
+  const { ctx, safe, isPortrait } = st;
+  const captionGuard = PAYLOAD.showCaptions ? (isPortrait ? 156 : 132) : 32;
+  const contentTop = drawBeatHeading(st, beat, localT, alpha, safe.top + 68) + 20;
+  const contentBot = safe.bottom - captionGuard;
+  const boxX = safe.left + 8;
+  const boxY = contentTop + 6;
+  const boxW = safe.w - 16;
+  const boxH = Math.max(240, contentBot - boxY - 14);
+
+  drawSkinCard(ctx, boxX, boxY, boxW, boxH, { highlighted: false, alpha, radius: 22, seed: 461 });
+
+  const padX = 56;
+  const padY = 48;
+  const plotX = boxX + padX;
+  const plotY = boxY + padY;
+  const plotW = boxW - padX * 2;
+  const plotH = boxH - padY * 2;
+  const xMin = -5, xMax = 5, yMin = -5, yMax = 5;
+  const toSX = (x) => plotX + ((x - xMin) / (xMax - xMin)) * plotW;
+  const toSY = (y) => plotY + plotH - ((y - yMin) / (yMax - yMin)) * plotH;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  // Coordinate grid
+  ctx.strokeStyle = withAlpha(TH.ink, 0.08);
+  ctx.lineWidth = 1;
+  for (let gx = -4; gx <= 4; gx++) {
+    const sx = toSX(gx);
+    ctx.beginPath(); ctx.moveTo(sx, plotY); ctx.lineTo(sx, plotY + plotH); ctx.stroke();
+  }
+  for (let gy = -4; gy <= 4; gy++) {
+    const sy = toSY(gy);
+    ctx.beginPath(); ctx.moveTo(plotX, sy); ctx.lineTo(plotX + plotW, sy); ctx.stroke();
+  }
+
+  // Primary X / Y Axes
+  ctx.strokeStyle = withAlpha(TH.ink, 0.42);
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(plotX, toSY(0)); ctx.lineTo(plotX + plotW, toSY(0));
+  ctx.moveTo(toSX(0), plotY); ctx.lineTo(toSX(0), plotY + plotH);
+  ctx.stroke();
+
+  const fns = beat.data?.mathFunctions?.length
+    ? beat.data.mathFunctions.slice(0, 2)
+    : [
+        { label: "y = 0.25x² - 1", kind: "quadratic", a: 0.25, b: 0, c: -1, highlight: true },
+        { label: "y = 0.5x + 0.5", kind: "linear", a: 0.5, b: 0.5, c: 0 },
+      ];
+
+  const drawProg = Easing.easeOutCubic(clamp((localT - 0.15) / Math.min(2.0, dur * 0.52), 0, 1));
+  const fnColors = [TH.accent, TH.accentSecondary];
+
+  ctx.beginPath();
+  ctx.rect(plotX, plotY, plotW, plotH);
+  ctx.clip();
+
+  fns.forEach((fn, fIdx) => {
+    const steps = 120;
+    const maxStep = Math.floor(steps * drawProg);
+    const col = fn.highlight ? TH.accent : fnColors[fIdx % fnColors.length];
+    ctx.strokeStyle = col;
+    ctx.lineWidth = fn.highlight ? 5.5 : 4;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    let started = false;
+    for (let i = 0; i <= maxStep; i++) {
+      const x = lerp(xMin, xMax, i / steps);
+      const y = evalMathFn(fn, x);
+      if (!Number.isFinite(y) || y < yMin - 3 || y > yMax + 3) {
+        started = false;
+        continue;
+      }
+      const sx = toSX(x), sy = toSY(y);
+      if (!started) { ctx.moveTo(sx, sy); started = true; }
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+  });
+
+  // Highlight intersection / vertex point
+  if (typeof beat.data?.mathHighlightX === "number" && typeof beat.data?.mathHighlightY === "number") {
+    const hp = Easing.easeOutBack(clamp((localT - 1.1) / 0.45, 0, 1));
+    if (hp > 0.02) {
+      const px = toSX(beat.data.mathHighlightX);
+      const py = toSY(beat.data.mathHighlightY);
+      drawRadialGlow(ctx, px, py, 36, TH.highlight, 0.55 * hp);
+      ctx.fillStyle = TH.isLight ? "#D97706" : TH.highlight;
+      ctx.beginPath();
+      ctx.arc(px, py, 10 * hp, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  // Axis & legend labels through st.drawText
+  st.drawText("x", plotX + plotW - 14, toSY(0) - 24, {
+    size: 20, weight: 700, family: MONO, color: TH.inkMuted, align: "right", alpha, decorative: true, role: "axis-x",
+  });
+  st.drawText("y", toSX(0) + 14, plotY + 6, {
+    size: 20, weight: 700, family: MONO, color: TH.inkMuted, baseline: "top", alpha, decorative: true, role: "axis-y",
+  });
+
+  fns.forEach((fn, fIdx) => {
+    const col = fn.highlight ? TH.accent : fnColors[fIdx % fnColors.length];
+    st.drawChip(fn.label, plotX + 16, plotY + 14 + fIdx * 48, {
+      size: 20,
+      weight: 800,
+      family: MONO,
+      bg: withAlpha(col, 0.16),
+      border: withAlpha(col, 0.55),
+      color: col,
+      alpha,
+    });
+  });
+
+  if (beat.data?.mathHighlightLabel && typeof beat.data?.mathHighlightX === "number" && typeof beat.data?.mathHighlightY === "number") {
+    const hp = clamp((localT - 1.2) / 0.4, 0, 1);
+    const px = clamp(toSX(beat.data.mathHighlightX), plotX + 90, plotX + plotW - 90);
+    const py = clamp(toSY(beat.data.mathHighlightY) - 42, plotY + 24, plotY + plotH - 40);
+    st.drawChip(beat.data.mathHighlightLabel, px, py, {
+      align: "center",
+      size: 18,
+      weight: 800,
+      family: FONT,
+      bg: TH.isLight ? "rgba(15,23,42,0.88)" : "rgba(9,13,24,0.9)",
+      border: TH.isLight ? "#D97706" : TH.highlight,
+      color: "#FFFFFF",
+      alpha: alpha * hp,
+    });
+  }
+}
+
+function renderProcessCycle(st, beat, localT, dur, alpha) {
+  const { ctx, W, safe, isPortrait } = st;
+  const captionGuard = PAYLOAD.showCaptions ? (isPortrait ? 156 : 132) : 32;
+  const contentTop = drawBeatHeading(st, beat, localT, alpha, safe.top + 68) + 18;
+  const contentBot = safe.bottom - captionGuard;
+  const areaH = Math.max(260, contentBot - contentTop);
+
+  const items = (beat.data?.items?.length
+    ? beat.data.items
+    : [
+        { label: "1. 증발", detail: "바다·강물이 수증기로 상승", highlight: true },
+        { label: "2. 응결", detail: "하늘에서 식어 구름 형성" },
+        { label: "3. 강수", detail: "비와 눈으로 지표에 내림" },
+        { label: "4. 유출", detail: "강을 따라 다시 바다로 순환" },
+      ]
+  ).slice(0, 4);
+
+  const cx = W / 2;
+  const cy = contentTop + areaH * 0.5;
+  const ringR = isPortrait ? Math.min(safe.w * 0.29, areaH * 0.25) : Math.min(safe.w * 0.2, areaH * 0.36);
+
+  // Rotating cycle ring & directional arrowheads
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = withAlpha(TH.accent, 0.35);
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const orbAngle = -Math.PI / 2 + (localT * 0.75) % (Math.PI * 2);
+  const ox = cx + Math.cos(orbAngle) * ringR;
+  const oy = cy + Math.sin(orbAngle) * ringR;
+  drawRadialGlow(ctx, ox, oy, 36, TH.accent, 0.65);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.beginPath();
+  ctx.arc(ox, oy, 8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  const centerText = beat.data?.metricPrimary || "순환 CYCLE";
+  st.drawText(centerText, cx, cy, {
+    size: isPortrait ? 26 : 30,
+    weight: 900,
+    family: FONT,
+    color: TH.accent,
+    align: "center",
+    baseline: "middle",
+    alpha,
+    maxWidth: ringR * 1.5,
+    role: "cycle-center",
+  });
+
+  // 4 clean non-overlapping corner/quadrant cards around the cycle ring
+  const cardW = isPortrait ? safe.w * 0.46 : Math.min(420, safe.w * 0.34);
+  const cardH = isPortrait ? 124 : 120;
+  const positions = [
+    { x: safe.left, y: contentTop + 8 },
+    { x: safe.right - cardW, y: contentTop + 8 },
+    { x: safe.right - cardW, y: contentBot - cardH - 8 },
+    { x: safe.left, y: contentBot - cardH - 8 },
+  ];
+
+  const activeIdx = Math.floor((localT / Math.max(1, dur)) * items.length) % items.length;
+  items.forEach((it, idx) => {
+    const pos = positions[idx % positions.length];
+    const p = Easing.easeOutCubic(clamp((localT - 0.12 - idx * 0.2) / 0.5, 0, 1));
+    const focused = idx === activeIdx || Boolean(it.highlight);
+
+    drawSkinCard(ctx, pos.x, pos.y, cardW, cardH, {
+      highlighted: focused,
+      alpha: alpha * p,
+      radius: 18,
+      seed: 501 + idx * 7,
+      sheenTime: focused ? localT : null,
+    });
+
+    st.drawText(it.label, pos.x + 22, pos.y + 18, {
+      size: isPortrait ? 24 : 26,
+      weight: 800,
+      family: FONT,
+      color: focused ? TH.accent : TH.ink,
+      baseline: "top",
+      alpha: alpha * p,
+      maxWidth: cardW - 44,
+      role: "cycle-label",
+    });
+
+    if (it.detail) {
+      st.drawText(it.detail, pos.x + 22, pos.y + 58, {
+        size: isPortrait ? 19 : 21,
+        weight: 500,
+        family: FONT,
+        color: TH.inkMuted,
+        baseline: "top",
+        alpha: alpha * p,
+        maxWidth: cardW - 44,
+        role: "cycle-detail",
+      });
+    }
+  });
+}
+
+function renderVennCompare(st, beat, localT, dur, alpha) {
+  const { ctx, W, safe, isPortrait } = st;
+  const captionGuard = PAYLOAD.showCaptions ? (isPortrait ? 156 : 132) : 32;
+  const contentTop = drawBeatHeading(st, beat, localT, alpha, safe.top + 68) + 20;
+  const contentBot = safe.bottom - captionGuard;
+  const areaH = Math.max(260, contentBot - contentTop);
+
+  const leftTitle = beat.data?.leftTitle || "개념 A";
+  const rightTitle = beat.data?.rightTitle || "개념 B";
+  const overlapTitle = beat.data?.overlapTitle || "공통점";
+  const leftPts = (beat.data?.leftPoints || ["A 고유 특징 1", "A 고유 특징 2"]).slice(0, 3);
+  const rightPts = (beat.data?.rightPoints || ["B 고유 특징 1", "B 고유 특징 2"]).slice(0, 3);
+  const midPts = (beat.data?.overlapPoints || ["핵심 공통 원리"]).slice(0, 2);
+
+  const pL = Easing.easeOutCubic(clamp((localT - 0.12) / 0.55, 0, 1));
+  const pR = Easing.easeOutCubic(clamp((localT - 0.35) / 0.55, 0, 1));
+  const pM = Easing.easeOutCubic(clamp((localT - 0.72) / 0.5, 0, 1));
+
+  if (!isPortrait) {
+    const cy = contentTop + areaH * 0.5;
+    const rad = Math.min(safe.w * 0.25, areaH * 0.46);
+    const offset = rad * 0.62;
+    const lx = W / 2 - offset;
+    const rx = W / 2 + offset;
+
+    ctx.save();
+    ctx.globalAlpha = alpha * pL;
+    ctx.fillStyle = withAlpha(TH.accentSecondary, TH.isLight ? 0.16 : 0.2);
+    ctx.strokeStyle = TH.accentSecondary;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.arc(lx, cy, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    ctx.globalAlpha = alpha * pR;
+    ctx.fillStyle = withAlpha(TH.accent, TH.isLight ? 0.16 : 0.2);
+    ctx.strokeStyle = TH.accent;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.arc(rx, cy, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+
+    const colW = rad * 0.84;
+    // Left exclusive text
+    st.drawText(leftTitle, lx - rad * 0.34, cy - rad * 0.44, {
+      size: 28, weight: 800, family: FONT, color: TH.accentSecondary, align: "center", baseline: "top",
+      alpha: alpha * pL, maxWidth: colW, role: "venn-l-title",
+    });
+    leftPts.forEach((pt, idx) => {
+      st.drawText(\`• \${pt}\`, lx - rad * 0.34, cy - rad * 0.12 + idx * 44, {
+        size: 21, weight: 600, family: FONT, color: TH.ink, align: "center", baseline: "top",
+        alpha: alpha * pL, maxWidth: colW, role: "venn-l-item",
+      });
+    });
+
+    // Center intersection text
+    st.drawText(overlapTitle, W / 2, cy - 64, {
+      size: 24, weight: 900, family: FONT, color: TH.isLight ? "#D97706" : TH.highlight, align: "center", baseline: "top",
+      alpha: alpha * pM, maxWidth: rad * 0.68, role: "venn-m-title",
+    });
+    midPts.forEach((pt, idx) => {
+      st.drawText(pt, W / 2, cy - 16 + idx * 40, {
+        size: 20, weight: 700, family: FONT, color: TH.ink, align: "center", baseline: "top",
+        alpha: alpha * pM, maxWidth: rad * 0.68, role: "venn-m-item",
+      });
+    });
+
+    // Right exclusive text
+    st.drawText(rightTitle, rx + rad * 0.34, cy - rad * 0.44, {
+      size: 28, weight: 800, family: FONT, color: TH.accent, align: "center", baseline: "top",
+      alpha: alpha * pR, maxWidth: colW, role: "venn-r-title",
+    });
+    rightPts.forEach((pt, idx) => {
+      st.drawText(\`• \${pt}\`, rx + rad * 0.34, cy - rad * 0.12 + idx * 44, {
+        size: 21, weight: 600, family: FONT, color: TH.ink, align: "center", baseline: "top",
+        alpha: alpha * pR, maxWidth: colW, role: "venn-r-item",
+      });
+    });
+  } else {
+    // 9:16 crisp 3-band Venn card stack (A / Intersection / B) for guaranteed 0 text overlap
+    const gap = 22;
+    const cardH = Math.min(200, (areaH - gap * 2) / 3);
+    const bands = [
+      { title: leftTitle, pts: leftPts, y: contentTop, col: TH.accentSecondary, hl: false, p: pL },
+      { title: \`∩ \${overlapTitle}\`, pts: midPts, y: contentTop + cardH + gap, col: TH.isLight ? "#D97706" : TH.highlight, hl: true, p: pM },
+      { title: rightTitle, pts: rightPts, y: contentTop + (cardH + gap) * 2, col: TH.accent, hl: false, p: pR },
+    ];
+    bands.forEach((b, idx) => {
+      drawSkinCard(ctx, safe.left, b.y, safe.w, cardH, {
+        highlighted: b.hl,
+        alpha: alpha * b.p,
+        radius: 20,
+        seed: 541 + idx * 9,
+      });
+      st.drawText(b.title, safe.left + 26, b.y + 20, {
+        size: 28, weight: 800, family: FONT, color: b.col, baseline: "top", alpha: alpha * b.p, maxWidth: safe.w - 52, role: "venn-title",
+      });
+      b.pts.forEach((pt, pi) => {
+        st.drawText(\`• \${pt}\`, safe.left + 26, b.y + 66 + pi * 38, {
+          size: 22, weight: 600, family: FONT, color: TH.ink, baseline: "top", alpha: alpha * b.p, maxWidth: safe.w - 52, role: "venn-item",
+        });
+      });
+    });
+  }
+}
+
 /* ==================== MAIN DETERMINISTIC RENDER LOOP ==================== */
 
 stage.start((t, st) => {
@@ -2548,6 +3063,18 @@ stage.start((t, st) => {
       case "code-terminal-diff":
         renderCodeTerminalDiff(st, beat, localT, dur, win.alpha);
         break;
+      case "character-dialogue":
+        renderCharacterDialogue(st, beat, localT, dur, win.alpha);
+        break;
+      case "math-function-graph":
+        renderMathFunctionGraph(st, beat, localT, dur, win.alpha);
+        break;
+      case "process-cycle":
+        renderProcessCycle(st, beat, localT, dur, win.alpha);
+        break;
+      case "venn-compare":
+        renderVennCompare(st, beat, localT, dur, win.alpha);
+        break;
       case "quote-verdict":
       default:
         renderQuoteVerdict(st, beat, localT, dur, win.alpha);
@@ -2607,6 +3134,59 @@ window.addEventListener("error", (ev) => {
 
 if (window.parent && window.parent !== window) {
   window.parent.postMessage({ type: "stageReady", duration: SB.totalDurationSec }, "*");
+}
+
+// Standalone Student Self-Study Overlay (only mounted in exported standalone HTML, never in capture/embed mode)
+if (!EMBED_MODE && !stage.captureMode) {
+  const btn = document.createElement("button");
+  btn.textContent = "📚 자습 노트 · 퀴즈";
+  Object.assign(btn.style, {
+    position: "fixed", top: "14px", right: "14px", zIndex: "9999",
+    padding: "8px 14px", borderRadius: "10px", border: "1px solid rgba(56,189,248,0.45)",
+    background: "rgba(11,15,24,0.86)", color: "#E0F2FE", fontWeight: "700", fontSize: "12px",
+    cursor: "pointer", backdropFilter: "blur(8px)", fontFamily: FONT,
+  });
+  const drawer = document.createElement("div");
+  Object.assign(drawer.style, {
+    position: "fixed", top: "56px", right: "14px", bottom: "70px", width: "330px", maxWidth: "88vw",
+    zIndex: "9998", display: "none", overflowY: "auto", padding: "16px", borderRadius: "14px",
+    border: "1px solid rgba(255,255,255,0.14)", background: "rgba(11,15,24,0.94)", color: "#F1F5F9",
+    backdropFilter: "blur(12px)", fontFamily: FONT, fontSize: "12.5px", lineHeight: "1.55",
+  });
+  const objs = (SB.education?.learningObjectives || []).map((o) => \`<li>\${o}</li>\`).join("");
+  const terms = (SB.education?.keyTerms || []).map((k) => \`<div style="margin-bottom:8px;"><strong style="color:#38BDF8;">\${k.term}</strong><div style="color:#CBD5E1;">\${k.definition}</div></div>\`).join("");
+  const quizBeat = SB.beats.find((b) => b.archetype === "quiz-check" && b.data?.quizOptions?.length);
+  const quizHtml = quizBeat
+    ? \`<div style="margin-top:12px;padding:10px;border-radius:10px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);">
+        <div style="font-weight:800;color:#6EE7B7;margin-bottom:6px;">📝 자습 확인 퀴즈</div>
+        <div style="font-weight:700;margin-bottom:8px;">\${quizBeat.headline}</div>
+        \${quizBeat.data.quizOptions.map((opt, oi) => \`<button data-qidx="\${oi}" style="display:block;width:100%;text-align:left;margin:4px 0;padding:6px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.14);background:#0F172A;color:#F8FAFC;cursor:pointer;">\${["A","B","C","D"][oi]}. \${opt}</button>\`).join("")}
+        <div id="self-quiz-fb" style="margin-top:6px;font-weight:700;"></div>
+      </div>\`
+    : "";
+  drawer.innerHTML = \`
+    <div style="font-weight:900;font-size:14px;margin-bottom:10px;color:#38BDF8;">\${SB.title}</div>
+    \${objs ? \`<div style="font-weight:700;color:#6EE7B7;margin-bottom:4px;">학습 목표</div><ul style="padding-left:18px;margin:0 0 12px 0;">\${objs}</ul>\` : ""}
+    \${terms ? \`<div style="font-weight:700;color:#BAE6FD;margin-bottom:6px;">핵심 용어</div>\${terms}\` : ""}
+    \${quizHtml}
+  \`;
+  drawer.addEventListener("click", (ev) => {
+    const t = ev.target;
+    if (t && t.dataset && t.dataset.qidx !== undefined && quizBeat) {
+      const picked = Number(t.dataset.qidx);
+      const ans = quizBeat.data.quizAnswerIndex ?? 0;
+      const fb = drawer.querySelector("#self-quiz-fb");
+      if (fb) {
+        fb.style.color = picked === ans ? "#34D399" : "#FB7185";
+        fb.textContent = picked === ans ? "✓ 정답입니다! " + (quizBeat.data.quizExplanation || "") : "✕ 다시 생각해 보세요!";
+      }
+    }
+  });
+  btn.addEventListener("click", () => {
+    drawer.style.display = drawer.style.display === "none" ? "block" : "none";
+  });
+  document.body.appendChild(btn);
+  document.body.appendChild(drawer);
 }
 </script>
 </body>

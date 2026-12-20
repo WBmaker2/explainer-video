@@ -25,7 +25,9 @@ export interface DirectorOptions {
   audience?: string;
   subject?: string;
   gradeLevel?: string;
+  unitTag?: string;
   includeQuiz?: boolean;
+  dialogueMode?: boolean;
   sourceContext?: string;
   model?: string;
   thinkingLevel?: "minimal" | "low" | "medium" | "high";
@@ -70,12 +72,16 @@ export async function generateStoryboardWithGemini(
       ? `INCLUDE ONE "quiz-check" beat near the end (just before "quote-verdict") so teachers can pause and check student understanding!`
       : `Choose the most pedagogically effective archetypes for the concept.`;
 
+  const dialogueRule = opts.dialogueMode
+    ? `INCLUDE ONE "character-dialogue" beat (student asking a curious question + teacher giving an intuitive explanation) for interactive classroom engagement.`
+    : "";
+
   const systemInstruction = `You are an elite Educational Video Director and Curriculum Designer trained on the doorlessai/explainer-video Director Playbook.
 You craft unforgettable classroom concept explainers — never boring bullet-point slides.
 
 STRICT PEDAGOGICAL & VISUAL RULES:
 1. 0-3.5s Hook: Beat 1 MUST use archetype "paradox-hook". Never start with "안녕하세요" or "오늘은 ~에 대해". Open with a surprising number, paradox, or everyday curiosity question.
-2. Pedagogical Flow: Produce exactly ${beatCount} beats totaling ~${opts.durationSec} seconds. Never repeat the same archetype consecutively. End with "quote-verdict". ${quizRule}
+2. Pedagogical Flow: Produce exactly ${beatCount} beats totaling ~${opts.durationSec} seconds. Never repeat the same archetype consecutively. End with "quote-verdict". ${quizRule} ${dialogueRule}
 3. Radical Typographic Restraint:
    - headline: monumental, crisp, <= 22 Korean/Japanese chars (or <= 36 English chars).
    - subline: 1 concise supporting line (<= 48 Korean chars or <= 76 English chars).
@@ -85,7 +91,7 @@ STRICT PEDAGOGICAL & VISUAL RULES:
    - Pace at ~4.2 Korean syllables/sec (or ~2.5 English words/sec) so narration fits cleanly inside each beat's duration.
 5. Complete Education Metadata:
    - Fill education.learningObjectives (2-3 actionable learning objectives) and education.keyTerms (2-4 core terms with crisp definitions).
-6. Archetype Data Fidelity (14 supported archetypes):
+6. Archetype Data Fidelity (18 supported archetypes):
    - "paradox-hook": data.metricPrimary, data.metricSecondary, data.badgeText.
    - "scale-comparison": data.items (3-4 items with numeric value & detail, mark 1 highlight:true).
    - "concept-flow": data.items (3-4 sequential cause->mechanism->effect steps).
@@ -99,6 +105,10 @@ STRICT PEDAGOGICAL & VISUAL RULES:
    - "world-map-route": data.mapPoints (2-4 real places with label, lon, lat, highlight).
    - "donut-breakdown": data.metricPrimary (e.g. "100%") and data.items (3-4 items with percentage numeric value & detail).
    - "code-terminal-diff": data.codeTitle, data.codeLines (4-7 short lines), data.highlightLines (1-based line numbers).
+   - "character-dialogue": data.speakerA ("호기심 학생"), data.speakerB ("선생님"), data.questionText (1 short student question), data.answerText (1 crisp teacher answer).
+   - "math-function-graph": data.mathFunctions (1-2 items with label, kind in ["linear","quadratic","cubic","sine","exponential","inverse"], a, b, c, highlight), data.mathHighlightX, data.mathHighlightY, data.mathHighlightLabel.
+   - "process-cycle": data.metricPrimary (short cycle title) and data.items (4 cyclical steps: label + detail).
+   - "venn-compare": data.leftTitle, data.rightTitle, data.overlapTitle, data.leftPoints (2-3), data.overlapPoints (1-2), data.rightPoints (2-3).
    - "quote-verdict": data.badgeText and data.metricPrimary (punchy 2-4 word takeaway).
 7. Sound Choreography: Every beat gets 1-3 timed sfx events (offsetSec relative to beat start).
 8. Output ONLY valid JSON matching the exact schema.`;

@@ -14,15 +14,19 @@ import {
   Image as ImageIcon,
   Copy,
   StopCircle,
+  Printer,
+  Layers,
 } from "lucide-react";
 import type { ExplainerStoryboard } from "../engine/sceneSchema";
 import type { BeatAudioClip } from "../engine/geminiTts";
 import { generateSrtFromStoryboard } from "../engine/geminiTts";
 import { audioBufferToWavBlob, renderMixedAudioTrack } from "../engine/webAudioSynth";
+import { openPrintableWorksheetWindow } from "../engine/worksheetGenerator";
 import {
   buildLessonGuideMarkdown,
   buildYoutubeChaptersText,
   captureStagePosterPng,
+  exportDualAspectLessonPackZip,
   exportLessonPackZip,
   exportVideoInBrowser,
   triggerFileDownload,
@@ -137,6 +141,37 @@ export function ExportModal({
     }
   };
 
+  const handleDualAspectZip = async () => {
+    const iframe = getIframe();
+    if (!iframe) {
+      setError("프리뷰 스테이지가 준비되지 않았습니다.");
+      return;
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setBusy(true);
+    setError(null);
+    try {
+      const zipBlob = await exportDualAspectLessonPackZip({
+        iframe,
+        storyboard,
+        compiledHtml,
+        voiceClips,
+        baseName,
+        fps,
+        includeAudio,
+        signal: controller.signal,
+        onProgress: setProgress,
+      });
+      triggerFileDownload(zipBlob, `${baseName}-dual-16x9-9x16-pack.zip`);
+    } catch (err) {
+      setError(`듀얼 비율 패키지 생성 실패: ${(err as Error).message}`);
+    } finally {
+      abortRef.current = null;
+      setBusy(false);
+    }
+  };
+
   const handleServerRender = async () => {
     setBusy(true);
     setError(null);
@@ -221,7 +256,7 @@ export function ExportModal({
   };
 
   const handleDownloadHtml = () => {
-    triggerFileDownload(new Blob([compiledHtml], { type: "text/html;charset=utf-8" }), `${baseName}.html`);
+    triggerFileDownload(new Blob([compiledHtml], { type: "text/html;charset=utf-8" }), `${baseName}-self-study.html`);
   };
 
   const handleDownloadWav = async () => {
@@ -249,7 +284,7 @@ export function ExportModal({
               <Download className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-zinc-100">수업 자료 패키지 & 영상 내보내기</h2>
+              <h2 className="text-base font-bold text-zinc-100">수업 자료 패키지 · A4 학습지 · 영상 내보내기</h2>
               <p className="text-xs text-zinc-400">
                 {storyboard.aspect} ({storyboard.aspect === "16:9" ? "1920×1080" : "1080×1920"}) · {storyboard.totalDurationSec.toFixed(1)}초
               </p>
@@ -299,12 +334,36 @@ export function ExportModal({
           </div>
 
           {/* Primary Export Cards */}
-          <div className="space-y-2.5">
+          <div className="space-y-2">
+            {/* A4 Printable Classroom Worksheet */}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => openPrintableWorksheetWindow(storyboard)}
+              className="flex w-full items-center justify-between rounded-xl border border-emerald-500/45 bg-emerald-500/12 px-4 py-3 text-left transition hover:bg-emerald-500/20 disabled:opacity-50"
+            >
+              <div className="flex items-center gap-3">
+                <Printer className="h-5 w-5 text-emerald-300" />
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-bold text-zinc-100">
+                    A4 교실 학습지 인쇄 / PDF 저장
+                    <span className="rounded-full bg-emerald-500/25 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                      학생용 + 정답지 2P
+                    </span>
+                  </div>
+                  <div className="text-xs text-zinc-300/90">
+                    학습 목표 체크박스 · 핵심 용어 빈칸 채우기 · 정리 노트 · 형성평가 퀴즈 + 교사용 정답지
+                  </div>
+                </div>
+              </div>
+            </button>
+
+            {/* All-in-one Lesson Pack ZIP */}
             <button
               type="button"
               disabled={busy}
               onClick={handleLessonPackZip}
-              className="flex w-full items-center justify-between rounded-xl border border-indigo-500/45 bg-gradient-to-r from-indigo-500/18 to-sky-500/15 px-4 py-3.5 text-left transition hover:from-indigo-500/25 hover:to-sky-500/22 disabled:opacity-50"
+              className="flex w-full items-center justify-between rounded-xl border border-indigo-500/45 bg-gradient-to-r from-indigo-500/18 to-sky-500/15 px-4 py-3 text-left transition hover:from-indigo-500/25 hover:to-sky-500/22 disabled:opacity-50"
             >
               <div className="flex items-center gap-3">
                 <Package className="h-5 w-5 text-indigo-300" />
@@ -312,49 +371,64 @@ export function ExportModal({
                   <div className="flex items-center gap-2 text-sm font-bold text-zinc-100">
                     수업 올인원 패키지 ZIP 다운로드
                     <span className="rounded-full bg-indigo-500/25 px-2 py-0.5 text-[10px] font-bold text-indigo-200">
-                      교실 추천
+                      추천
                     </span>
                   </div>
                   <div className="text-xs text-zinc-300/90">
-                    MP4 영상 + 1080p 썸네일 PNG + SRT 자막 + 수업 교안·퀴즈(.md) + 챕터 + WAV + HTML
+                    MP4 + A4 학습지 + 자습 HTML(퀴즈 내장) + 썸네일 PNG + SRT + 교안 MD + WAV
                   </div>
                 </div>
               </div>
               {busy ? <Loader2 className="h-4 w-4 animate-spin text-indigo-300" /> : <Download className="h-4 w-4 text-indigo-300" />}
             </button>
 
+            {/* Dual Aspect 16:9 + 9:16 Package */}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleDualAspectZip}
+              className="flex w-full items-center justify-between rounded-xl border border-violet-500/40 bg-violet-500/10 px-4 py-2.5 text-left transition hover:bg-violet-500/18 disabled:opacity-50"
+            >
+              <div className="flex items-center gap-3">
+                <Layers className="h-4 w-4 text-violet-300" />
+                <div>
+                  <div className="text-xs font-bold text-zinc-100">16:9 (교실) + 9:16 (복습 쇼츠) 듀얼 비율 일괄 ZIP</div>
+                  <div className="text-[11px] text-zinc-400">가로·세로 MP4 2종 + 학습지 + 자습 HTML 한 번에 생성</div>
+                </div>
+              </div>
+              <Download className="h-4 w-4 text-violet-300" />
+            </button>
+
             <button
               type="button"
               disabled={busy}
               onClick={handleBrowserExport}
-              className="flex w-full items-center justify-between rounded-xl border border-sky-500/40 bg-sky-500/12 px-4 py-3 text-left transition hover:bg-sky-500/20 disabled:opacity-50"
+              className="flex w-full items-center justify-between rounded-xl border border-sky-500/40 bg-sky-500/12 px-4 py-2.5 text-left transition hover:bg-sky-500/20 disabled:opacity-50"
             >
               <div className="flex items-center gap-3">
-                <Film className="h-5 w-5 text-sky-400" />
+                <Film className="h-4 w-4 text-sky-400" />
                 <div>
-                  <div className="text-sm font-bold text-zinc-100">브라우저 즉시 MP4 내보내기 (WebCodecs)</div>
-                  <div className="text-xs text-zinc-400">
-                    WebGL+2D 캔버스 합성 + H.264/AAC 결정적 프레임 캡처
-                  </div>
+                  <div className="text-xs font-bold text-zinc-100">현재 비율 MP4만 즉시 내보내기 (WebCodecs)</div>
+                  <div className="text-[11px] text-zinc-400">WebGL+2D 합성 · H.264 + AAC 결정적 프레임 캡처</div>
                 </div>
               </div>
-              {busy ? <Loader2 className="h-4 w-4 animate-spin text-sky-400" /> : <Download className="h-4 w-4 text-sky-400" />}
+              <Download className="h-4 w-4 text-sky-400" />
             </button>
 
             <button
               type="button"
               disabled={busy || !bridgeConnected}
               onClick={handleServerRender}
-              className={`flex w-full items-center justify-between rounded-xl border px-4 py-3 text-left transition ${
+              className={`flex w-full items-center justify-between rounded-xl border px-4 py-2.5 text-left transition ${
                 bridgeConnected
                   ? "border-emerald-500/40 bg-emerald-500/12 hover:bg-emerald-500/20"
                   : "cursor-not-allowed border-zinc-800 bg-[#0D1017] opacity-60"
               }`}
             >
               <div className="flex items-center gap-3">
-                <Server className={`h-5 w-5 ${bridgeConnected ? "text-emerald-400" : "text-zinc-500"}`} />
+                <Server className={`h-4 w-4 ${bridgeConnected ? "text-emerald-400" : "text-zinc-500"}`} />
                 <div>
-                  <div className="flex items-center gap-2 text-sm font-bold text-zinc-100">
+                  <div className="flex items-center gap-2 text-xs font-bold text-zinc-100">
                     로컬 Playwright + FFmpeg 1080p MP4 렌더
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -364,9 +438,7 @@ export function ExportModal({
                       {bridgeConnected ? "연결됨" : "오프라인"}
                     </span>
                   </div>
-                  <div className="text-xs text-zinc-400">
-                    Readcheck QA + FFmpeg CRF 18 + -14 LUFS 방송용 마스터링
-                  </div>
+                  <div className="text-[11px] text-zinc-400">Readcheck QA + FFmpeg CRF 18 + -14 LUFS</div>
                 </div>
               </div>
             </button>
@@ -420,7 +492,7 @@ export function ExportModal({
               onClick={handleDownloadHtml}
               className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-[#0D1017] py-2 text-xs font-semibold text-zinc-300 hover:border-zinc-600 hover:text-zinc-100"
             >
-              <FileCode2 className="h-3.5 w-3.5 text-violet-400" /> HTML 씬
+              <FileCode2 className="h-3.5 w-3.5 text-violet-400" /> 학생 자습 HTML
             </button>
           </div>
 

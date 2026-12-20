@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { strToU8, zipSync } from "fflate";
 import stylesCatalogRaw from "../../data/stylesCatalog.json";
 import type { StylesCatalog } from "../../types/styles";
 import {
@@ -17,7 +18,8 @@ import {
 import { generateSrtFromStoryboard } from "../geminiTts";
 import { computeVoiceDuckWindows } from "../webAudioSynth";
 import { buildLessonGuideMarkdown, buildYoutubeChaptersText } from "../browserExporter";
-import { parseGitHubRepoSlug, prepareDocumentSource } from "../sourceIngest";
+import { buildPrintableWorksheetHtml } from "../worksheetGenerator";
+import { extractTextFromOfficeOrHwpxBytes, parseGitHubRepoSlug, prepareDocumentSource } from "../sourceIngest";
 import { exportProjectToJsonString, parsePortableProjectJson } from "../projectStore";
 
 const CATALOG = stylesCatalogRaw as StylesCatalog;
@@ -174,5 +176,54 @@ describe("Explainer Studio Core Engine (Edu Edition)", () => {
     const parsed = parsePortableProjectJson(json);
     expect(parsed.storyboard.title).toBe(SAMPLE_STORYBOARDS.photosynthesis.title);
     expect(parsed.storyboard.beats.length).toBe(SAMPLE_STORYBOARDS.photosynthesis.beats.length);
+  });
+
+  it("compiles v2 classroom archetypes and standalone self-study HUD", () => {
+    const style = CATALOG.styles.find((s) => s.id === "casually-minimal-doodle")!;
+    const html = compileStoryboardToHtml({
+      storyboard: SAMPLE_STORYBOARDS.classroomV2,
+      style,
+      runtimeBasePath: "/core",
+      embedMode: false,
+      showCaptions: true,
+    });
+    expect(html).toContain("renderCharacterDialogue");
+    expect(html).toContain("renderMathFunctionGraph");
+    expect(html).toContain("renderProcessCycle");
+    expect(html).toContain("renderVennCompare");
+    expect(html).toContain("📚 자습 노트 · 퀴즈");
+  });
+
+  it("extracts lesson text locally from HWPX, PPTX, and DOCX ZIP/XML containers", () => {
+    const hwpxBytes = zipSync({
+      "Contents/section0.xml": strToU8(
+        `<hs:sec><hp:p><hp:t>중2 과학 광합성 수업지도안</hp:t></hp:p><hp:p><hp:t>엽록체에서 포도당 합성</hp:t></hp:p></hs:sec>`
+      ),
+    });
+    const hwpxText = extractTextFromOfficeOrHwpxBytes(hwpxBytes, "lesson.hwpx");
+    expect(hwpxText).toContain("광합성 수업지도안");
+    expect(hwpxText).toContain("포도당 합성");
+
+    const pptxBytes = zipSync({
+      "ppt/slides/slide1.xml": strToU8(`<p:sld><a:t>뉴턴 제2법칙 F=ma</a:t></p:sld>`),
+      "ppt/slides/slide2.xml": strToU8(`<p:sld><a:t>질량과 가속도의 관계</a:t></p:sld>`),
+    });
+    const pptxText = extractTextFromOfficeOrHwpxBytes(pptxBytes, "physics.pptx");
+    expect(pptxText).toContain("[슬라이드 1] 뉴턴 제2법칙 F=ma");
+    expect(pptxText).toContain("[슬라이드 2] 질량과 가속도의 관계");
+
+    const docxBytes = zipSync({
+      "word/document.xml": strToU8(`<w:document><w:p><w:t>물의 순환 정리</w:t></w:p></w:document>`),
+    });
+    const docxText = extractTextFromOfficeOrHwpxBytes(docxBytes, "earth.docx");
+    expect(docxText).toContain("물의 순환 정리");
+  });
+
+  it("generates an A4 printable classroom worksheet with student page and teacher answer key", () => {
+    const html = buildPrintableWorksheetHtml(SAMPLE_STORYBOARDS.photosynthesis);
+    expect(html).toContain("@page { size: A4 portrait;");
+    expect(html).toContain("핵심 용어 빈칸 채우기");
+    expect(html).toContain("교사용 정답 및 수업 가이드");
+    expect(html).toContain("포도당과 산소");
   });
 });
