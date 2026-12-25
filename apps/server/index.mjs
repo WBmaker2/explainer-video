@@ -2,15 +2,16 @@
 /**
  * Local Render Bridge for Explainer Studio
  * Wraps vendor/explainer-video's Playwright + FFmpeg + Readcheck pipeline
- * over a lightweight CORS-enabled HTTP server (default: http://localhost:4321).
+ * over a lightweight HTTP server (default: http://localhost:4321) that only accepts
+ * connections from this computer and requests from the sites allowed in access.mjs.
  */
 
-import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createLocalServer, listenLocal } from "./access.mjs";
 
 // Ensure Homebrew / standard paths are available for ffmpeg on macOS
 const extraPaths = ["/opt/homebrew/bin", "/usr/local/bin"];
@@ -43,14 +44,7 @@ if (!process.env.CHROME_PATH) {
   }
 }
 
-function setCors(res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-}
-
 function sendJson(res, status, data) {
-  setCors(res);
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(data));
 }
@@ -112,15 +106,7 @@ function normalizeAudioLoudness(inWav, outWav) {
   }
 }
 
-const server = http.createServer(async (req, res) => {
-  setCors(res);
-
-  if (req.method === "OPTIONS") {
-    res.writeHead(204);
-    res.end();
-    return;
-  }
-
+const server = createLocalServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://localhost:${PORT}`);
 
   if (req.method === "GET" && url.pathname === "/api/health") {
@@ -220,7 +206,6 @@ const server = http.createServer(async (req, res) => {
       });
 
       const mp4Buffer = fs.readFileSync(outMp4);
-      setCors(res);
       res.writeHead(200, {
         "Content-Type": "video/mp4",
         "Content-Length": mp4Buffer.length,
@@ -240,7 +225,7 @@ const server = http.createServer(async (req, res) => {
   sendJson(res, 404, { error: "Not Found" });
 });
 
-server.listen(PORT, () => {
+listenLocal(server, PORT, () => {
   console.log(`Explainer Studio Local Render Bridge listening on http://localhost:${PORT}`);
   console.log(`Engine root: ${VENDOR} | FFmpeg: ${checkFfmpeg() ? "ready" : "missing"}`);
 });

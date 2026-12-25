@@ -10,6 +10,7 @@
     "dev:server": "node apps/server/index.mjs",
     "build": "npm run sync:catalog && npm --prefix apps/web run build",
     "typecheck": "npm --prefix apps/web run typecheck",
-    "test": "npm --prefix apps/web run test"
+    "test": "npm run test:server && npm --prefix apps/web run test",
+    "test:server": "node --test apps/server/access.test.mjs"
   }
 }

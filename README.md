@@ -37,3 +37,5 @@ git clone --depth 1 https://github.com/doorlessai/explainer-video.git vendor/exp
 npm --prefix vendor/explainer-video install
 npm run dev:server
 ```
+
+렌더 브릿지는 이 컴퓨터에서만 접속할 수 있고, 라이브 웹 앱과 `localhost` 개발 서버의 요청만 처리합니다. 웹 앱을 다른 주소에 배포했다면 `apps/server/access.mjs`의 `ALLOWED_SITES`에 그 주소를 추가하세요.
